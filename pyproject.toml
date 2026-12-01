@@ -48,5 +48,5 @@ ontolite = "ontolite.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ontolite = ["py.typed"]
+ontolite = ["py.typed", "console_ui.html"]
 "ontolite.presets" = ["*.yaml"]

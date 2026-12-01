@@ -12,17 +12,21 @@
 - Opinionated operations & maintenance primitives: `kb.neighborhood()`, `kb.checkpoint()`, `kb.maintenance.{expire,overdue,orphans,conflict_digest,propose_schema}`.
 - First-class decorator & event contracts: transaction-aware `EventBus` (`kb.on(...)`), governed `Ops` (`@ops.write`/`@ops.read`, hooks, atomic batching, idempotency keys, `reads`/`writes` metadata, `validator`, `ops.preview()` dry-run rollback, `AccessPolicy`/`SecurityContext`, MCP auto-registration), passive `Maintenance` (`@maint.every`/`@maint.cron`/`@maint.on` + `kb.meta` watermarks), and unifying `Service` blueprint.
 - Backend-portable ontology contracts: pluggable `Store`, `StoreCapabilities`, & 5-domain `StoreOps` repository facade (`SQLiteStore` / `SQLiteStoreOps` default), structural `@interface` / `implements` polymorphism (`kb.entities.implementing(...)`), composable lazy `ObjectSet` (`_EntitySet` chaining, bi-temporal `.pivot(...)`, `.union()`/`.intersect()`/`.subtract()`, `.to_spec()`), optimistic concurrency (`expected_revision`), multi-format `ontolite.yaml`/`.toml`/`.json` profiles, and canonical logical `kb.export_snapshot()` / `kb.import_snapshot()`.
-- CLI (`ontolite <db> ...` and `python -m ontolite`) with `--config`/`--profile` and tier flags, plus stdio MCP server (`ontolite mcp --db ... --read-only`) with complete tool JSON schemas and `audit_list`.
+- CLI (`ontolite <db> ...` and `python -m ontolite`) with `--config`/`--profile` and tier flags, pure-YAML starter presets (`coding-agent`, `agent-memory`, `research`, `ops-ledger`) with `ontolite init`/`ingest`/`review`, simple `remember()`/`recall()`/`brief()` verbs, stdio MCP server (`ontolite mcp --db ... --toolset agent|full|readonly --read-only`), and zero-dependency OpenAI/Anthropic tool exporters.
+- Typed model-instance persistence & relation traversal by target type (`src/ontolite/resources/links.py`), plus multi-operator property range queries (`{">=": ..., "<=": ...}`) and the `examples/legal_fact_intelligence.py` litigation showcase.
+- Zero-dependency local web console (`ontolite console <db>`) built on stdlib `http.server` + a single offline HTML file: interactive SVG ontology graph, Master Chronology rug-plot, bi-temporal entity inspector (`pin`/`unpin`, `certify`/`uncertify`, revisions, comments), conflicts & audit trail, hybrid recall, and sandboxed read-only SQL workbench.
 - Zero-dependency `OpenAICompatibleModel` and `OpenAICompatibleEmbedder` in `src/ontolite/adapters/local_llm.py`.
 
-## v0.3 — Scalable Backends, Optional Accelerators & Framework Adapters
+## v0.3 — Scalable Backends, Optional Accelerators & Lightweight Ergonomics
 - Multi-writer / scalable `Store` + `StoreOps` optional adapters (e.g., `PostgresStore`, `DuckDBStore`) plugging directly behind `Store` + `StoreCapabilities` + `StoreOps` + `export_snapshot()` / `import_snapshot()` without breaking domain `Service`, `ObjectSet`, or MCP interfaces.
+- **Progressive prose disclosure (`L0`/`L1`/`L2`):** Optional `detail="summary" | "full"` (and designated body/summary fields) on `kb.brief()`, `kb.recall()`, and MCP tools so mixed structured + long-form prose entities (e.g., legal `Fact` narratives, `WorkProduct` briefs, agent docs) stay compact inside tight token budgets until explicitly expanded.
+- **One-way Markdown / Obsidian dossier export:** Optional `kb.export_markdown(dir, body_prop=...)` / `ontolite <db> export-wiki <dir>` rendering `<Type>/<Name>.md` with YAML frontmatter, `[[wikilinks]]`, `index.md`, and `chronology.md` — strictly one-way (SQLite remains the sole source of truth; no two-way Markdown sync).
 - Zero-LLM `## Ontology grounding` context blocks in `retrieve()` and read-only derived link rollups (`with_derived`) on `_EntitySet`.
 - Optional `sqlite-vec` accelerator when installed (keeping the stdlib JSON `ol_embedding` cache as fallback).
 - Optional enterprise MDM scale-ups: raw source crosswalk (`XREF`) retention for rule-change golden-record replay and multi-attribute blocking for 100k+ entity graphs.
 - Thin framework adapters under `src/ontolite/adapters/` for LangGraph and other agent harnesses.
-- Graph export helpers (`DOT` / `Mermaid`) for inspecting subgraphs and audit trails.
+- Graph export helpers (`DOT` / `Mermaid`) and optional Neo4j Ontology Graph Spec 1.1.0 YAML/JSON schema interop.
 
-## v0.4 — Optional Local Explorer UI (`ontolite[ui]`)
-- Local read-mostly web UI reading the same WAL SQLite file concurrently.
-- Governance views for schema proposals, `kb.audit.list()` escalations, `kb.contradictions.list()`, and bi-temporal history inspection.
+## v0.4 — Console Enhancements & Streamable HTTP MCP
+- Extended `ontolite console` views: interactive schema proposal (`propose_patch`) review, checkpoint `diff` explorer, and pan/zoom multi-hop subgraph inspection.
+- Optional streamable HTTP MCP transport (`ontolite mcp --http`) for multi-user local/team deployments.

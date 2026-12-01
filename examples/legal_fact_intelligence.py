@@ -28,8 +28,10 @@ Run offline with zero dependencies:
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -735,11 +737,20 @@ def triage_dashboard(kb: KB) -> dict[str, Any]:
 # 3. End-to-End Offline Demo: Meridian v. Halcyon (Batch 1 -> Brief -> Batch 2)
 # ---------------------------------------------------------------------------
 
-def run_demo() -> None:
-    """Execute the full legal fact intelligence lifecycle offline in a temporary SQLite matter file."""
+def run_demo(db_path: str | Path | None = None, *, launch_console: bool = False, port: int = 8765) -> None:
+    """Execute the full legal fact intelligence lifecycle offline in a SQLite matter file."""
     clock_state = ["2026-10-01T09:00:00Z"]
-    with tempfile.TemporaryDirectory() as tmp:
-        matter_db = Path(tmp) / "meridian_v_halcyon.db"
+    if db_path is not None:
+        matter_db = Path(db_path)
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(str(matter_db) + suffix)
+            if p.exists():
+                p.unlink()
+        ctx = nullcontext(matter_db)
+    else:
+        ctx = tempfile.TemporaryDirectory()
+    with ctx as target:
+        matter_db = Path(target) / "meridian_v_halcyon.db" if db_path is None else Path(target)
         with svc.open(matter_db, level="balanced", clock=lambda: clock_state[0]) as kb:
             ops = svc.bind(kb)
 
@@ -996,7 +1007,24 @@ def run_demo() -> None:
             print("  Stale work products:", dashboard["stale_work_products"])
             print("  Batch 1 -> Batch 2 new entities:", len(delta.entities_created))
             print("  Read-only agent tools:", sorted(t["function"]["name"] for t in oai_tools))
+            if db_path is not None:
+                print(f"  Saved matter DB: {matter_db}")
+                print(f"  Inspect in browser: ontolite console {matter_db} --port {port} --actor partner:sarah_mcatominey")
+            if launch_console:
+                from ontolite.console import serve as serve_console
+
+                serve_console(
+                    kb,
+                    port=port,
+                    actor="partner:sarah_mcatominey",
+                    title="Meridian v. Halcyon — Legal Fact Intelligence",
+                )
 
 
 if __name__ == "__main__":
-    run_demo()
+    parser = argparse.ArgumentParser(description="Run the Legal Fact Intelligence & Chronologies demo.")
+    parser.add_argument("--db", default=None, help="Optional path to persist the generated SQLite matter file.")
+    parser.add_argument("--console", action="store_true", help="Launch the local OntoLite web console after seeding.")
+    parser.add_argument("--port", type=int, default=8765, help="Port for --console (default: 8765).")
+    cli_args = parser.parse_args()
+    run_demo(db_path=cli_args.db, launch_console=cli_args.console, port=cli_args.port)

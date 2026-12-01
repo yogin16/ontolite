@@ -5,6 +5,10 @@ Pure Python stdlib (3.9–3.14) · zero required dependencies · zero servers ·
 
 > **Docs:** [**Developer Guide**](docs/DEVELOPER_GUIDE.md) · [**Architecture**](docs/ARCHITECTURE.md) · [**Modeling Guidelines**](docs/MODELING_GUIDELINES.md) · [**Ecosystem Research**](docs/RESEARCH.md) · [**ADRs**](docs/DECISIONS.md) · [**Roadmap**](docs/ROADMAP.md) · [**Changelog**](CHANGELOG.md)
 
+<p align="center">
+  <img src="docs/assets/console-overview.png" alt="OntoLite Local Web Console — Ontology Graph and KPI Overview" width="100%" />
+</p>
+
 ## Install
 
 ```bash
@@ -99,12 +103,39 @@ result = handle(kb, tool_name, tool_args, toolset="agent", actor="agent:assistan
 
 | Layer | Surface | Best For |
 |---|---|---|
-| **0. Zero-code CLI & MCP** | `ontolite init --preset ...`, `ontolite ingest`, `ontolite review`, `ontolite mcp --toolset agent` | Cursor, Claude Code, Codex, standalone agent memory |
+| **0. Zero-code CLI, MCP & Console** | `ontolite init --preset ...`, `ontolite ingest`, `ontolite review`, `ontolite console`, `ontolite export-html`, `ontolite mcp --toolset agent` | Cursor, Claude Code, Codex, visual exploration & demos |
 | **1. Simple Memory API** | `ontolite.open(..., preset=...)`, `kb.remember()`, `kb.recall()`, `kb.brief()` | Fast prototypes, assistants, personal/team memory |
 | **2. Typed Ontology & MDM** | `@entity`, `@relation`, `@interface`, `kb.entities.where().pivot()`, `kb.sql()`, `as_of`/`known_at`, `pin`/`certify` | Structured graphs, deterministic resolution, time travel |
 | **3. Governed Ledger App** | `Service`, `@svc.write`, `ops.preview()`, `AccessPolicy`, `EventBus`, `Maintenance` | Multi-source operational ledgers with audit trails |
 
 `ontolite.open()` never spawns background threads, loads a model, or makes network calls unless you explicitly pass an `embedder=` or `llm=`.
+
+## Local Web Console & Visual Explorer (zero dependencies)
+
+Inspect any OntoLite SQLite file in your browser — **stdlib `http.server` + one offline HTML file**, no frontend build, no third-party packages:
+
+```bash
+# Open any existing knowledge base in the local web console
+ontolite console memory.db --port 8765 --actor partner:sarah   # add --read-only to disable Pin/Certify writes
+
+# Or seed and explore the Legal Fact Intelligence demo (Meridian v. Halcyon) in one command
+python3 examples/legal_fact_intelligence.py --db meridian.db --console
+
+# Export a standalone, 100% offline interactive HTML graph snapshot (or render inline in Jupyter via _repr_html_())
+ontolite meridian.db export-html case_graph.html --depth 2
+```
+
+- **Instance Graph Explorer:** Color-coded zero-overlap type columns for full graphs, double-click any node to center in radial 1-hop/2-hop mode, certified edges highlighted in blue (`✓`), and one-click standalone HTML export.
+
+![OntoLite Console — Instance Graph Explorer](docs/assets/console-graph.png)
+
+- **Master Chronology:** Auto-detected temporal rug-plot (click any month bar to zoom), certified source/Bates citation pills, and `🛡️ Verified` blue-shield lock status.
+
+![OntoLite Console — Master Chronology](docs/assets/console-chronology.png)
+
+- **Conflicts, Audit & Entity Inspector Drawer:** Side-by-side flagged inconsistencies, `NonDuplicate` locks, full `ol_audit` trail, bi-temporal revision history, 1-hop neighborhood mini-graph, and one-click **`Pin`** / **`Certify ✓`** buttons.
+
+![OntoLite Console — Conflicts and Entity Inspector Drawer](docs/assets/console-drawer.png)
 
 ## Why OntoLite?
 

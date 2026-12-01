@@ -578,6 +578,12 @@ class Retrieval:
     query: str
     trace: dict[str, dict[str, Any]] = field(default_factory=dict)
 
+    def _repr_html_(self) -> str:
+        """Render an interactive offline SVG graph widget for Jupyter notebooks."""
+        from ontolite.viz import render_graph_html
+
+        return render_graph_html(self, embedded=True)
+
 
 @dataclass
 class TermHit:
@@ -721,6 +727,12 @@ class Neighborhood:
     neighbors: dict[str, Entity] = field(default_factory=dict)
     as_of: str | None = None
     known_at: str | None = None
+
+    def _repr_html_(self) -> str:
+        """Render an interactive offline 1-hop SVG graph widget for Jupyter notebooks."""
+        from ontolite.viz import render_graph_html
+
+        return render_graph_html(self, embedded=True)
 
 
 @dataclass

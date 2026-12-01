@@ -10,7 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import ontolite
+from ontolite.console import serve as serve_console
 from ontolite.models import OntoliteError, ValidationError, plain
+from ontolite.viz import export_graph_html
 from ontolite.presets import (
     apply_preset,
     list_presets,
@@ -250,6 +252,8 @@ def main(argv: list[str] | None = None) -> int:
         return _mcp(argv[1:])
     if argv and argv[0] == "init":
         return _init(argv[1:])
+    if argv and argv[0] == "console":
+        return _console(argv[1:])
     parser = argparse.ArgumentParser(prog="ontolite")
     parser.add_argument("db")
     _add_tier_args(parser)
@@ -394,6 +398,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("readiness")
     backup = sub.add_parser("backup")
     backup.add_argument("dest")
+    export_html = sub.add_parser("export-html")
+    export_html.add_argument("dest")
+    export_html.add_argument("--center", default=None)
+    export_html.add_argument("--depth", type=int, default=2)
+    export_html.add_argument("--type", dest="type_name", default=None)
+    export_html.add_argument("--title", default=None)
+    export_html.add_argument("--limit", type=int, default=80)
     diff = sub.add_parser("diff")
     diff.add_argument("--since", required=True)
     diff.add_argument("--until")
@@ -539,6 +550,17 @@ def _run(kb, args):
         return kb.readiness()
     if args.group == "backup":
         return {"backup": kb.backup(args.dest)}
+    if args.group == "export-html":
+        saved = export_graph_html(
+            kb,
+            args.dest,
+            title=args.title,
+            center_id=args.center,
+            depth=args.depth,
+            type_name=args.type_name,
+            limit=args.limit,
+        )
+        return {"html": saved}
     if args.group == "diff":
         return kb.diff(args.since, args.until)
     if args.group == "review":
@@ -583,6 +605,37 @@ def _mcp(argv: list[str]) -> int:
                 actor=args.actor,
                 no_certify=args.no_certify,
                 no_delete=args.no_delete,
+            )
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    return 0
+
+
+def _console(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite console")
+    parser.add_argument("db", help="Path to SQLite knowledge base file")
+    _add_tier_args(parser)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--read-only", dest="read_only", action="store_true")
+    parser.add_argument("--actor", default="console")
+    parser.add_argument("--title", default=None)
+    parser.add_argument("--open", dest="open_browser", action="store_true")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            serve_console(
+                kb,
+                host=args.host,
+                port=args.port,
+                read_only=args.read_only,
+                actor=args.actor,
+                title=args.title,
+                open_browser=args.open_browser,
             )
     except OntoliteError as exc:
         sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
