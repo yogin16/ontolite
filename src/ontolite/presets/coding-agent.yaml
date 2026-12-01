@@ -1,0 +1,84 @@
+name: coding-agent
+description: Repository architecture, code modules, design conventions, bugs, and ownership memory for coding agents.
+config:
+  level: balanced
+  max_tier: balanced
+  contradiction: supersede
+  schema_mode: warn
+schema:
+  entities:
+    - type: Repo
+      description: Code repository or monorepo root.
+      props:
+        key: string
+        language: string
+        default_branch: string
+      identity_fields: [key]
+      index: [language]
+    - type: Module
+      description: Package, service, or source file inside a repository.
+      props:
+        path: string
+        role: string
+        status: string
+      identity_fields: [path]
+      index: [status]
+      constraints:
+        status:
+          enum: [active, deprecated, experimental]
+    - type: Convention
+      description: Coding standard, invariant, or architectural rule enforced across the repo.
+      props:
+        key: string
+        scope: string
+        severity: string
+      identity_fields: [key]
+      index: [scope, severity]
+      constraints:
+        severity:
+          enum: [must, should, info]
+    - type: Issue
+      description: Bug, incident, tech-debt item, or regression tracked during coding sessions.
+      props:
+        key: string
+        status: string
+        root_cause: string
+      identity_fields: [key]
+      index: [status]
+      constraints:
+        status:
+          enum: [open, investigating, resolved, wontfix]
+    - type: Person
+      description: Maintainer, reviewer, or domain owner.
+      props:
+        handle: string
+        team: string
+      identity_fields: [handle]
+      index: [team]
+  relations:
+    - type: PART_OF
+      description: Module belongs to a Repo or parent Module.
+      from_types: [Module]
+      to_types: [Repo, Module]
+      cardinality: N:1
+    - type: DEPENDS_ON
+      description: Runtime or build dependency between modules.
+      from_types: [Module]
+      to_types: [Module]
+      cardinality: M:N
+    - type: GOVERNS
+      description: Convention applies to a Repo or Module.
+      from_types: [Convention]
+      to_types: [Repo, Module]
+      cardinality: M:N
+    - type: AFFECTS
+      description: Issue impacts a Module or Repo.
+      from_types: [Issue]
+      to_types: [Module, Repo]
+      cardinality: M:N
+    - type: OWNS
+      description: Person owns or maintains a Repo or Module.
+      from_types: [Person]
+      to_types: [Repo, Module]
+      cardinality: M:N
+views: [Repo, Module, Convention, Issue, Person]

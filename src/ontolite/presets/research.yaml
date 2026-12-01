@@ -1,0 +1,67 @@
+name: research
+description: Evidence-backed synthesis memory for deep-research agents tracking topics, claims, sources, and open questions.
+config:
+  level: balanced
+  max_tier: balanced
+  contradiction: warn
+  schema_mode: warn
+schema:
+  entities:
+    - type: Topic
+      description: Research theme, technology, or domain subject.
+      props:
+        key: string
+        domain: string
+      identity_fields: [key]
+      index: [domain]
+    - type: Source
+      description: Primary paper, documentation page, benchmark, or article.
+      props:
+        url: string
+        kind: string
+        published_at: string
+      identity_fields: [url]
+      index: [kind]
+    - type: Claim
+      description: Specific factual claim extracted from one or more sources.
+      props:
+        key: string
+        stance: string
+        summary: string
+      identity_fields: [key]
+      index: [stance]
+      constraints:
+        stance:
+          enum: [verified, tentative, disputed, refuted]
+    - type: OpenQuestion
+      description: Unresolved question or hypothesis awaiting evidence.
+      props:
+        key: string
+        status: string
+      identity_fields: [key]
+      index: [status]
+      constraints:
+        status:
+          enum: [open, answered, deferred]
+  relations:
+    - type: CITES
+      description: Claim cites a primary Source.
+      from_types: [Claim]
+      to_types: [Source]
+      cardinality: M:N
+    - type: ABOUT
+      description: Claim or OpenQuestion belongs to a Topic.
+      from_types: [Claim, OpenQuestion]
+      to_types: [Topic]
+      cardinality: M:N
+    - type: SUPPORTS
+      description: Claim supports another Claim or answers an OpenQuestion.
+      from_types: [Claim]
+      to_types: [Claim, OpenQuestion]
+      cardinality: M:N
+    - type: CONTRADICTS
+      description: Claim contradicts another Claim.
+      from_types: [Claim]
+      to_types: [Claim]
+      cardinality: M:N
+views: [Topic, Source, Claim, OpenQuestion]

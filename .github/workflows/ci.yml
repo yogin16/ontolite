@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13", "3.14"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Run core stdlib test suite
+        env:
+          PYTHONPATH: src
+        run: python -m unittest discover -s tests -v
+
+      - name: Run all offline examples
+        env:
+          PYTHONPATH: src
+        run: |
+          for f in examples/*.py; do
+            echo "=== $f ==="
+            python "$f" > /dev/null
+          done
+
+      - name: Run offline tier evals
+        env:
+          PYTHONPATH: src
+        run: python evals/runner.py
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Smoke-test installed wheel with zero third-party deps
+        run: |
+          python -m venv /tmp/ontolite-smoke
+          /tmp/ontolite-smoke/bin/pip install --no-deps dist/*.whl
+          /tmp/ontolite-smoke/bin/ontolite --help > /dev/null
+          /tmp/ontolite-smoke/bin/python -m ontolite --help > /dev/null
+          /tmp/ontolite-smoke/bin/ontolite init /tmp/ontolite-smoke/agent.db --preset coding-agent --mcp cursor > /dev/null
+          /tmp/ontolite-smoke/bin/python -m unittest discover -s tests -q

@@ -1,0 +1,301 @@
+"""ontolite — a versioned knowledge base in one SQLite file."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from ._config import load_config_file, resolve_kb_config
+from .events import EVENT_NAMES, Event, EventBus
+from .kb import KB, SQLiteStore
+from .maintenance import Maintenance, MaintenanceReport, TaskOutcome, TaskSpec
+from .models import (
+    AnswerReport,
+    AuditEntry,
+    Candidate,
+    Checkpoint,
+    Comment,
+    ConflictError,
+    Decision,
+    Diff,
+    Entity,
+    Evidence,
+    ExpireItem,
+    ExpirePlan,
+    InsertResult,
+    Lint,
+    MergeRecord,
+    Neighborhood,
+    NonDuplicate,
+    NotFoundError,
+    OntoliteError,
+    OrphanReport,
+    Page,
+    Preference,
+    Proposal,
+    PruneResult,
+    Readiness,
+    Relation,
+    Retrieval,
+    SchemaPatchProposal,
+    SourceDiff,
+    TermHit,
+    ValidationError,
+    Warning,
+    decision_id,
+    entity_id,
+    normalize_rel_type,
+    preference_id,
+    relation_id,
+)
+from .protocols import (
+    AccessPolicy,
+    AnswerabilityChecker,
+    ChunkInput,
+    ContradictionDecision,
+    ContradictionResolver,
+    Embedder,
+    EntityCandidate,
+    ExtractedChunkFacts,
+    ExtractionContext,
+    ExtractionOutput,
+    Extractor,
+    LLMClient,
+    QueryPlan,
+    QueryPlanner,
+    RelationDraft,
+    Reranker,
+    ResolutionDecision,
+    Resolver,
+    RivalVerdict,
+    SecurityContext,
+    Seeder,
+    Stage,
+    Store,
+    StoreCapabilities,
+    StoreConnection,
+    SurvivorshipContext,
+    SurvivorshipDecision,
+    SurvivorshipPolicy,
+    TierLevel,
+    Traverser,
+)
+from .ops import BoundOps, OpContext, OpPreview, Ops, OpSpec
+from .presets import apply_preset, list_presets, load_preset, render_mcp_config
+from .schema import InterfaceType, Schema, entity, indexed, interface, link, prop, relation, source_priority
+from .service import Service
+from .stages import StageRegistry, stages
+from .storage_ops import SQLiteStoreOps, StoreOps
+from .survivorship import DefaultSurvivorshipPolicy
+from .tiers import TierConfig
+from .tools import ToolRegistry
+
+__version__ = "0.2.0"
+
+
+def open(
+    path: str | os.PathLike[str] | Store | SQLiteStore = ":memory:",
+    *,
+    namespace: str = "default",
+    level: str | None = None,
+    max_tier: str | None = None,
+    cap_policy: str | None = None,
+    config: TierConfig | None = None,
+    preset: str | os.PathLike[str] | None = None,
+    schema: dict[str, Any] | Schema | None = None,
+    schema_mode: str = "warn",
+    contradiction: Any = None,
+    resolver: Any = None,
+    llm: Any = None,
+    embedder: Any = None,
+    extractor: Any = None,
+    extraction: Any = None,
+    query_planner: Any = None,
+    seeds: Any = None,
+    traversal: Any = None,
+    reranker: Any = None,
+    answerability: Any = None,
+    survivorship: Any = None,
+    vector_cache: bool = False,
+    clock: Any = None,
+) -> KB:
+    """Open a knowledge base. A path creates the SQLite file. ``":memory:"`` never touches disk."""
+    store = SQLiteStore(path) if isinstance(path, (str, os.PathLike)) else path
+    return KB(
+        store,
+        namespace=namespace,
+        level=level,
+        max_tier=max_tier,
+        cap_policy=cap_policy,
+        config=config,
+        preset=preset,
+        schema=schema,
+        schema_mode=schema_mode,
+        contradiction=contradiction,
+        resolver=resolver,
+        llm=llm,
+        embedder=embedder,
+        extractor=extractor,
+        extraction=extraction,
+        query_planner=query_planner,
+        seeds=seeds,
+        traversal=traversal,
+        reranker=reranker,
+        answerability=answerability,
+        survivorship=survivorship,
+        vector_cache=vector_cache,
+        clock=clock,
+    )
+
+
+def open_from_config(
+    config_path: str | os.PathLike[str],
+    profile: str | None = None,
+    *,
+    path: str | os.PathLike[str] | Store | SQLiteStore | None = None,
+    namespace: str | None = None,
+    schema: dict[str, Any] | Schema | None = None,
+    schema_mode: str | None = None,
+    llm: Any = None,
+    embedder: Any = None,
+    extractor: Any = None,
+    survivorship: Any = None,
+    vector_cache: bool | None = None,
+    clock: Any = None,
+) -> KB:
+    """Open a `KB` from an explicit `.yaml`/`.yml`/`.toml`/`.json` config file and optional `profile`."""
+    data = load_config_file(config_path)
+    kb_opts, tier_dict = resolve_kb_config(data, profile=profile)
+    resolved_path = path if path is not None else kb_opts.get("path", ":memory:")
+    resolved_ns = namespace if namespace is not None else str(kb_opts.get("namespace", "default"))
+    resolved_schema_mode = schema_mode if schema_mode is not None else str(kb_opts.get("schema_mode", "warn"))
+    resolved_vector_cache = (
+        vector_cache if vector_cache is not None else bool(kb_opts.get("vector_cache", False))
+    )
+    resolved_survivorship = survivorship if survivorship is not None else kb_opts.get("survivorship")
+    tier_cfg = (
+        TierConfig.resolve(llm=llm, embedder=embedder, extractor=extractor, **tier_dict)
+        if tier_dict
+        else None
+    )
+    return open(
+        resolved_path,
+        namespace=resolved_ns,
+        config=tier_cfg,
+        schema=schema,
+        schema_mode=resolved_schema_mode,
+        llm=llm,
+        embedder=embedder,
+        extractor=extractor,
+        survivorship=resolved_survivorship,
+        vector_cache=resolved_vector_cache,
+        clock=clock,
+    )
+
+
+__all__ = [
+    "open",
+    "open_from_config",
+    "KB",
+    "SQLiteStore",
+    "Store",
+    "StoreCapabilities",
+    "StoreConnection",
+    "StoreOps",
+    "SQLiteStoreOps",
+    "SecurityContext",
+    "AccessPolicy",
+    "Schema",
+    "InterfaceType",
+    "interface",
+    "entity",
+    "relation",
+    "indexed",
+    "link",
+    "prop",
+    "source_priority",
+    "TierConfig",
+    "TierLevel",
+    "Stage",
+    "StageRegistry",
+    "stages",
+    "ToolRegistry",
+    "list_presets",
+    "load_preset",
+    "apply_preset",
+    "render_mcp_config",
+    "EVENT_NAMES",
+    "Event",
+    "EventBus",
+    "Ops",
+    "OpSpec",
+    "OpContext",
+    "OpPreview",
+    "BoundOps",
+    "Maintenance",
+    "TaskSpec",
+    "TaskOutcome",
+    "MaintenanceReport",
+    "Service",
+    "Entity",
+    "Relation",
+    "Preference",
+    "Decision",
+    "Comment",
+    "Candidate",
+    "Evidence",
+    "MergeRecord",
+    "NonDuplicate",
+    "AuditEntry",
+    "Page",
+    "Retrieval",
+    "InsertResult",
+    "SourceDiff",
+    "Diff",
+    "Checkpoint",
+    "Neighborhood",
+    "ExpireItem",
+    "ExpirePlan",
+    "OrphanReport",
+    "Readiness",
+    "AnswerReport",
+    "TermHit",
+    "Lint",
+    "Proposal",
+    "SchemaPatchProposal",
+    "PruneResult",
+    "Warning",
+    "LLMClient",
+    "Embedder",
+    "Extractor",
+    "Resolver",
+    "ContradictionResolver",
+    "QueryPlanner",
+    "Seeder",
+    "Traverser",
+    "Reranker",
+    "AnswerabilityChecker",
+    "SurvivorshipPolicy",
+    "DefaultSurvivorshipPolicy",
+    "SurvivorshipContext",
+    "SurvivorshipDecision",
+    "ChunkInput",
+    "ExtractionContext",
+    "ExtractedChunkFacts",
+    "ExtractionOutput",
+    "EntityCandidate",
+    "ResolutionDecision",
+    "RelationDraft",
+    "RivalVerdict",
+    "ContradictionDecision",
+    "QueryPlan",
+    "entity_id",
+    "relation_id",
+    "preference_id",
+    "decision_id",
+    "normalize_rel_type",
+    "OntoliteError",
+    "ValidationError",
+    "NotFoundError",
+    "ConflictError",
+]

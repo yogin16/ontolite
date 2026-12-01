@@ -1,0 +1,8 @@
+{"id": "temporal_current", "category": "temporal", "kind": "retrieve", "query": "Where does Ann work?", "expect_in_context": ["Globex"], "forbid_in_context": ["Acme"]}
+{"id": "temporal_as_of_2021", "category": "temporal", "kind": "retrieve", "query": "Where does Ann work?", "as_of": "2021-06-01", "expect_in_context": ["Acme"], "forbid_in_context": ["Globex"]}
+{"id": "certified_lock", "category": "contradiction_lock", "kind": "retrieve", "query": "Who owns Active user?", "expect_in_context": ["Maya", "[certified]"], "forbid_in_context": ["Alex"]}
+{"id": "schema_synonym", "category": "synonym", "kind": "retrieve", "query": "business term", "expect_top_seed": "definition:active-user"}
+{"id": "semantic_paraphrase", "category": "semantic", "kind": "retrieve", "query": "container orchestration cluster", "expect_top_seed": "system:kubernetes-platform"}
+{"id": "hub_graph_ranking", "category": "hub_graph", "kind": "retrieve", "query": "Anchor", "expect_entity_order": ["node:certified-leaf", "node:noisy-hub"]}
+{"id": "gray_zone_qa", "category": "gray_zone_qa", "kind": "answerable", "query": "active user retention spend", "expect_verdict": "answerable"}
+{"id": "clear_miss_qa", "category": "gray_zone_qa", "kind": "answerable", "query": "quantum astrophysics", "expect_verdict": "not_answerable"}

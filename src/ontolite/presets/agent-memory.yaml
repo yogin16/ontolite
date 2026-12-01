@@ -1,0 +1,76 @@
+name: agent-memory
+description: General-purpose personal and assistant agent memory covering people, projects, goals, facts, and tools.
+config:
+  level: balanced
+  max_tier: balanced
+  contradiction: supersede
+  schema_mode: warn
+schema:
+  entities:
+    - type: Person
+      description: User, teammate, contact, or stakeholder.
+      props:
+        handle: string
+        role: string
+        timezone: string
+      identity_fields: [handle]
+      index: [role]
+    - type: Project
+      description: Initiative, product, or workspace tracked over time.
+      props:
+        key: string
+        status: string
+        priority: string
+      identity_fields: [key]
+      index: [status, priority]
+      constraints:
+        status:
+          enum: [active, paused, completed, archived]
+    - type: Goal
+      description: Objective or milestone attached to a person or project.
+      props:
+        key: string
+        status: string
+        due_date: string
+      identity_fields: [key]
+      index: [status]
+      constraints:
+        status:
+          enum: [open, in_progress, achieved, dropped]
+    - type: Fact
+      description: Durable domain fact or definition with provenance.
+      props:
+        key: string
+        topic: string
+        value: string
+      identity_fields: [key]
+      index: [topic]
+    - type: Tool
+      description: External tool, API, or service used by the agent or user.
+      props:
+        key: string
+        category: string
+      identity_fields: [key]
+      index: [category]
+  relations:
+    - type: WORKS_ON
+      description: Person works on a Project.
+      from_types: [Person]
+      to_types: [Project]
+      cardinality: M:N
+    - type: TARGETS
+      description: Project pursues a Goal.
+      from_types: [Project]
+      to_types: [Goal]
+      cardinality: M:N
+    - type: ABOUT
+      description: Fact pertains to a Person, Project, Goal, or Tool.
+      from_types: [Fact]
+      to_types: [Person, Project, Goal, Tool]
+      cardinality: M:N
+    - type: USES
+      description: Person or Project uses a Tool.
+      from_types: [Person, Project]
+      to_types: [Tool]
+      cardinality: M:N
+views: [Person, Project, Goal, Fact, Tool]

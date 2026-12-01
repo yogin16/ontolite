@@ -1,0 +1,79 @@
+name: ops-ledger
+description: Operational infrastructure ledger for services, incidents, runbooks, changes, and on-call owners.
+config:
+  level: balanced
+  max_tier: balanced
+  contradiction: supersede
+  schema_mode: warn
+schema:
+  entities:
+    - type: Service
+      description: Deployed service, cluster component, or datastore.
+      props:
+        key: string
+        tier: string
+        env: string
+      identity_fields: [key]
+      index: [tier, env]
+      constraints:
+        tier:
+          enum: [tier0, tier1, tier2, tier3]
+    - type: Incident
+      description: Production outage, alert, or SLO breach.
+      props:
+        key: string
+        severity: string
+        status: string
+      identity_fields: [key]
+      index: [severity, status]
+      constraints:
+        severity:
+          enum: [sev1, sev2, sev3, sev4]
+        status:
+          enum: [open, mitigated, resolved]
+    - type: Runbook
+      description: Standard operating procedure for triage or remediation.
+      props:
+        key: string
+        url: string
+      identity_fields: [key]
+    - type: Change
+      description: Deployment, config change, or infrastructure migration.
+      props:
+        key: string
+        kind: string
+      identity_fields: [key]
+      index: [kind]
+    - type: Team
+      description: Owning engineering or platform team.
+      props:
+        key: string
+        oncall_channel: string
+      identity_fields: [key]
+  relations:
+    - type: DEPENDS_ON
+      description: Service depends on another Service.
+      from_types: [Service]
+      to_types: [Service]
+      cardinality: M:N
+    - type: OWNED_BY
+      description: Service is owned by a Team.
+      from_types: [Service]
+      to_types: [Team]
+      cardinality: N:1
+    - type: AFFECTS
+      description: Incident impacts a Service.
+      from_types: [Incident]
+      to_types: [Service]
+      cardinality: M:N
+    - type: CAUSED_BY
+      description: Incident was triggered by a Change.
+      from_types: [Incident]
+      to_types: [Change]
+      cardinality: M:N
+    - type: MITIGATED_BY
+      description: Incident or Service uses a Runbook.
+      from_types: [Incident, Service]
+      to_types: [Runbook]
+      cardinality: M:N
+views: [Service, Incident, Runbook, Change, Team]
