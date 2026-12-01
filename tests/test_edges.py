@@ -383,8 +383,9 @@ class LinkingAndSQLiteWrapsTest(unittest.TestCase):
             dst = str(Path(folder) / "snapshot.db")
             cli_dst = str(Path(folder) / "cli-snapshot.db")
             with ontolite.open(src) as graph:
-                graph.schema.define("Definition", props={"origin": "string"}, index=["origin"])
+                # Older SQLite writes no sqlite_stat1 row when ANALYZE sees an empty table.
                 graph.entities.create("One", "Definition", props={"origin": "learned", "tags": ["pii", "core"]})
+                graph.schema.define("Definition", props={"origin": "string"}, index=["origin"])
                 graph.entities.create("Two", "Definition", props={"origin": "modeled", "tags": "pii"})
                 hits = graph.entities.list(type="Definition", where={"tags": {"contains": "pii"}})
                 self.assertEqual(_ids(hits), ["definition:one"])
