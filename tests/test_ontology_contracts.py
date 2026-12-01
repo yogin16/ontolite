@@ -177,19 +177,47 @@ class OntologyInterfaceTest(unittest.TestCase):
             )
 
     def test_readable_relation_cardinality_and_max_outgoing_incoming(self):
-        @relation(type="OWNED_BY", from_types=["Control"], to_types=["Owner"], cardinality="many_to_one")
+        @relation(
+            type="OWNED_BY",
+            from_types=["Control"],
+            to_types=["Owner"],
+            cardinality="many_to_one",
+            from_name="owner",
+            to_name="owned_controls",
+        )
         class OwnedBy:
             pass
 
-        @relation(type="LEADS", from_types=["Owner"], to_types=["Control"], cardinality="one to many")
+        @relation(
+            type="LEADS",
+            from_types=["Owner"],
+            to_types=["Control"],
+            cardinality="one to many",
+            from_name="led_controls",
+            to_name="lead",
+        )
         class Leads:
             pass
 
-        @relation(type="PRIMARY_FOR", from_types=["Owner"], to_types=["Control"], cardinality="one_to_one")
+        @relation(
+            type="PRIMARY_FOR",
+            from_types=["Owner"],
+            to_types=["Control"],
+            cardinality="one_to_one",
+            from_name="primary_control",
+            to_name="primary_owner",
+        )
         class PrimaryFor:
             pass
 
-        @relation(type="BACKUP_FOR", from_types=["Owner"], to_types=["Control"], max_incoming=2)
+        @relation(
+            type="BACKUP_FOR",
+            from_types=["Owner"],
+            to_types=["Control"],
+            max_incoming=2,
+            from_name="backup_controls",
+            to_name="backup_owners",
+        )
         class BackupFor:
             pass
 
@@ -1030,6 +1058,126 @@ class TestTieredSchemaMaintenance(unittest.TestCase):
             with self.assertRaises(ValidationError) as ctx2:
                 no_llm_kb.schema.propose_patch(instruction="Infer an ontology")
             self.assertEqual(ctx2.exception.code, "missing_llm")
+
+
+class RecordHandlesTest(unittest.TestCase):
+    def test_created_records_and_model_classes_replace_ids(self):
+        @entity
+        class Company:
+            key: Annotated[str, prop(identity=True)]
+            tier: str = "free"
+
+        @entity
+        class Contract:
+            code: Annotated[str, prop(identity=True)]
+            value_cents: int = 0
+
+        @relation(from_=Contract, to=Company, cardinality="N:1")
+        class FOR_COMPANY:
+            pass
+
+        schema = Schema.from_models(Company, Contract, FOR_COMPANY)
+        with ontolite.open(":memory:", schema=schema) as kb:
+            acme = kb.entities.create("Acme Corp", Company, props={"key": "ACME", "tier": "enterprise"})
+            msa = kb.entities.create("MSA-2026", Contract, props={"code": "MSA-2026", "value_cents": 250_000})
+            link = kb.relations.create(msa, FOR_COMPANY, acme, event_time="2026-01-15")
+
+            self.assertEqual(kb.entities.get(acme).name, "Acme Corp")
+            self.assertEqual(kb.entities.versions(acme)[0].id, acme.id)
+            self.assertEqual(kb.relations.get(link).type, "FOR_COMPANY")
+            self.assertEqual(kb.neighborhood(acme).entity.id, acme.id)
+
+            contracts = kb.entities.of(Company).where(tier="enterprise").pivot(FOR_COMPANY, direction="in").all()
+            self.assertEqual([item.id for item in contracts], [msa.id])
+            linked = kb.entities.of(Contract).linked_to(FOR_COMPANY, acme).all()
+            self.assertEqual([item.id for item in linked], [msa.id])
+
+            note = kb.comments.add(acme, "signed", by="steward")
+            self.assertEqual(kb.comments.list(acme).items[0].id, note.id)
+            kb.comments.delete(note)
+            self.assertEqual(kb.comments.list(acme).items, [])
+
+            pref = kb.preferences.create(acme, "billing", "annual")
+            self.assertEqual(kb.preferences.list(acme).items[0].id, pref.id)
+            decision = kb.decisions.create("Renew MSA", actor=acme, outcome_entity=msa)
+            self.assertEqual(kb.decisions.get(decision).actor, acme.id)
+            self.assertEqual(kb.decisions.get(decision).outcome_entity, msa.id)
+
+    def test_relation_side_names_and_model_instances(self):
+        @entity
+        class Company:
+            key: Annotated[str, prop(identity=True)]
+            tier: str = "free"
+
+        @entity
+        class Contract:
+            code: Annotated[str, prop(identity=True)]
+            value_cents: int = 0
+
+        @relation(from_=Contract, to=Company, cardinality="N:1")
+        class FOR_COMPANY:
+            pass
+
+        schema = Schema.from_models(Company, Contract, FOR_COMPANY)
+        with ontolite.open(":memory:", schema=schema) as kb:
+            stored = kb.catalog.relation_types["FOR_COMPANY"]
+            self.assertEqual(stored.from_name, "company")
+            self.assertEqual(stored.to_name, "contracts")
+
+            acme = kb.entities.create(Company(name="Acme Corp", key="ACME", tier="enterprise"))
+            self.assertEqual(acme.props["key"], "ACME")
+            self.assertEqual(acme.props["tier"], "enterprise")
+            beta = Company(key="BETA")
+            named = kb.entities.create(beta)
+            self.assertEqual(named.name, "BETA")
+            self.assertEqual(kb.entities.create(beta).id, named.id)
+
+            msa = kb.entities.create(Contract(name="MSA-2026", code="MSA-2026", value_cents=250_000))
+            link = msa.link.company.set(acme, event_time="2026-01-15")
+            self.assertEqual(link.type, "FOR_COMPANY")
+            self.assertTrue(str(link.event_time).startswith("2026-01-15"))
+            self.assertEqual(msa.link.company.get().id, acme.id)
+
+            contracts = kb.entities.of(Company).where(tier="enterprise").link.contracts.all()
+            self.assertEqual([item.id for item in contracts], [msa.id])
+            self.assertEqual([item.id for item in acme.link.contracts.all()], [msa.id])
+
+            other = kb.entities.create(Company(name="Other", key="OTHER"))
+            msa.link.company.set(other)
+            self.assertEqual(msa.link.company.get().id, other.id)
+            self.assertEqual(acme.link.contracts.all(), [])
+
+            with self.assertRaises(ValidationError) as ctx:
+                msa.link.vendor
+            self.assertEqual(ctx.exception.code, "unknown_link")
+
+    def test_shared_default_link_name_asks_for_from_name_or_to_name(self):
+        @entity
+        class Company:
+            key: str = ""
+
+        @entity
+        class Contract:
+            code: str = ""
+
+        @relation(from_=Contract, to=Company, cardinality="N:1")
+        class ForCompany:
+            pass
+
+        @relation(from_=Contract, to=Company, cardinality="N:1")
+        class Governs:
+            pass
+
+        with self.assertRaises(ValidationError) as ctx:
+            Schema.from_models(Company, Contract, ForCompany, Governs)
+        self.assertEqual(ctx.exception.code, "duplicate_link_name")
+        message = str(ctx.exception)
+        self.assertIn("Contract.company", message)
+        self.assertIn("Company.contracts", message)
+        self.assertIn("FOR_COMPANY", message)
+        self.assertIn("GOVERNS", message)
+        self.assertIn("from_name", message)
+        self.assertIn("to_name", message)
 
 
 if __name__ == "__main__":

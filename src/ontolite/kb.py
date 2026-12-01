@@ -53,6 +53,7 @@ from .models import (
     Retrieval,
     ValidationError,
     Warning,
+    bind_entity,
     display_from_slug,
     dumps,
     entity_id,
@@ -62,6 +63,7 @@ from .models import (
     normalize_time,
     relation_id,
     slug,
+    type_name,
     utcnow,
 )
 from .protocols import (
@@ -369,6 +371,8 @@ class KB:
                     "from_max": rel.from_max,
                     "to_max": rel.to_max,
                     "synonyms": list(rel.synonyms),
+                    **({"from_name": rel.from_name} if rel.from_name else {}),
+                    **({"to_name": rel.to_name} if rel.to_name else {}),
                 }
                 for rel in cat.relation_types.values()
             ],
@@ -1205,6 +1209,8 @@ class KB:
                 to_max=spec.get("to_max", to_spec.get("max_count")),
                 synonyms=spec.get("synonyms"),
                 description=spec.get("description") or "",
+                from_name=spec.get("from_name"),
+                to_name=spec.get("to_name"),
             )
 
     def _entity_row(self, entity_id_: str):
@@ -1231,6 +1237,7 @@ class KB:
             for row in rows:
                 rev_map[row["id"]] = row
         for entity in entities:
+            bind_entity(entity, self)
             rev = rev_map.get(entity.id)
             if rev is not None:
                 entity.revision = rev["revision"]
@@ -1247,7 +1254,7 @@ class KB:
         if not include_hidden and (row["archived_at"] or row["merged_into"]):
             return None
         rev_row = self._current_entity_rev_row(entity_id_)
-        return entity_from_row(row, rev_row=rev_row)
+        return bind_entity(entity_from_row(row, rev_row=rev_row), self)
 
     def _record_entity_revision(
         self,
@@ -1339,7 +1346,9 @@ class KB:
         else:
             self.db.fts_entity(entity.id, document_text(entity))
 
-    def _resolve_type_name(self, raw: str) -> str:
+    def _resolve_type_name(self, raw: Any) -> str:
+        if not isinstance(raw, str):
+            raw = type_name(raw)
         found = self.catalog.resolve_type(raw)
         if found:
             return found
@@ -1349,7 +1358,9 @@ class KB:
             return "".join(part[:1].upper() + part[1:] for part in raw.split("-") if part)
         return raw[:1].upper() + raw[1:]
 
-    def _canonical(self, raw: str) -> tuple[str, str, str]:
+    def _canonical(self, raw: Any) -> tuple[str, str, str]:
+        if isinstance(raw, Entity):
+            raw = raw.id
         if not isinstance(raw, str) or ":" not in raw:
             raise ValidationError(f"expected Type:Name, got {raw!r}", code="invalid_id", field="id")
         left, right = raw.split(":", 1)
@@ -2036,7 +2047,10 @@ class KB:
     ) -> list[Entity]:
         resolved = None
         if type_name:
-            resolved = self.catalog.resolve_type(str(type_name)) or str(type_name)
+            if isinstance(type_name, str):
+                resolved = self.catalog.resolve_type(type_name) or type_name
+            else:
+                resolved = self.catalog.resolve_type(type_name)
         as_of_n = _time(as_of, "as_of") if as_of else None
         known_n = _time(known_at, "known_at") if known_at else None
 

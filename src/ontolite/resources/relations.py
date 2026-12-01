@@ -14,6 +14,7 @@ from ..models import (
     Warning,
     normalize_rel_type,
     relation_id,
+    stored_id,
 )
 from ..protocols import RelationDraft
 from ..rows import evidence_from_row, relation_from_row
@@ -46,7 +47,10 @@ class _RelationResource:
         contradiction: Any = None,
         schema_mode: str | None = None,
     ) -> Relation:
-        """Create a new bi-temporal relation between two entities."""
+        """Create a relation between two entities and return it.
+
+        Endpoints may be `Entity` records or ids. `type` may be a name or an `@relation` class.
+        """
         kb = self._kb
         when = kb.now()
         warnings: list[Warning] = []
@@ -109,8 +113,9 @@ class _RelationResource:
         relation.warnings = warnings
         return relation
 
-    def get(self, relation_id_: str, *, as_of: str | None = None, known_at: str | None = None) -> Relation | None:
-        """Fetch a relation by id, optionally time-traveling to `(as_of, known_at)`."""
+    def get(self, relation_id_: Any, *, as_of: str | None = None, known_at: str | None = None) -> Relation | None:
+        """Fetch a relation by `Relation` or id, optionally time-traveling to `(as_of, known_at)`."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         as_of_n = _time(as_of, "as_of") if as_of else None
         known_n = _time(known_at, "known_at") if known_at else None
@@ -140,6 +145,7 @@ class _RelationResource:
         expected_revision: int | None = None,
     ) -> Relation:
         """Append a new bi-temporal revision to an existing relation with optional optimistic concurrency."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         current = self.get(relation_id_)
         if current is None:
@@ -220,8 +226,9 @@ class _RelationResource:
         relation.warnings = warnings
         return relation
 
-    def versions(self, relation_id_: str) -> list[Relation]:
-        """Return all stored bi-temporal revisions of `relation_id_` in reverse chronological order."""
+    def versions(self, relation_id_: Any) -> list[Relation]:
+        """Return all stored bi-temporal revisions of a relation or id, newest first."""
+        relation_id_ = stored_id(relation_id_, Relation)
         rows = self._kb.db.fetchall(
             """
             SELECT * FROM ol_relation
@@ -342,8 +349,9 @@ class _RelationResource:
             )
         )
 
-    def evidence(self, relation_id_: str, limit: int = 50, cursor: str | None = None) -> Page:
-        """Return a cursor-paginated `Page` of provenance `Evidence` linked to `relation_id_`."""
+    def evidence(self, relation_id_: Any, limit: int = 50, cursor: str | None = None) -> Page:
+        """Return a cursor-paginated `Page` of provenance `Evidence` linked to a relation or id."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         params: list[Any] = [kb.namespace, relation_id_]
         sql = "SELECT * FROM ol_evidence WHERE namespace = ? AND target_kind = 'relation' AND target_id = ?"
@@ -357,8 +365,9 @@ class _RelationResource:
         rows = kb.db.fetchall(sql, params)
         return paginate_rows(rows, lim, evidence_from_row)
 
-    def certify(self, relation_id_: str, by: str) -> Relation:
+    def certify(self, relation_id_: Any, by: str) -> Relation:
         """Lock an active relation with a human `certified_by` stamp so automatic superseding cannot retire it."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         current = self.get(relation_id_)
         if current is None:
@@ -371,8 +380,9 @@ class _RelationResource:
             kb._emit("relation.certified", current.id, when=when, type=current.type, by=by)
         return self.get(relation_id_)  # type: ignore[return-value]
 
-    def uncertify(self, relation_id_: str) -> Relation:
+    def uncertify(self, relation_id_: Any) -> Relation:
         """Clear the human `certified_by` lock on an active relation and re-settle constrained endpoints."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         current = self.get(relation_id_)
         if current is None:
@@ -392,8 +402,9 @@ class _RelationResource:
             return refreshed
         return self.versions(relation_id_)[0]
 
-    def delete(self, relation_id_: str) -> None:
+    def delete(self, relation_id_: Any) -> None:
         """Non-destructively retire an active relation and re-settle constrained `max_count` endpoints."""
+        relation_id_ = stored_id(relation_id_, Relation)
         kb = self._kb
         current = self.get(relation_id_)
         if current is None:

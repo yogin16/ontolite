@@ -248,7 +248,32 @@ def entity_id(type_name: str, name: str) -> str:
     return f"{type_part}:{leaf}"
 
 
-def normalize_rel_type(value: str) -> str:
+def type_name(value: Any) -> str:
+    """Return a type name from a string or an `@entity`, `@interface`, or `@relation` class."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, type):
+        for attr, key in (
+            ("__ontolite_relation__", "type"),
+            ("__ontolite_entity__", "name"),
+            ("__ontolite_interface__", "name"),
+        ):
+            opts = value.__dict__.get(attr)
+            if isinstance(opts, dict):
+                named = opts.get(key)
+                return str(named) if named else value.__name__
+        return value.__name__
+    raise ValidationError(
+        f"expected a type name or model class, got {type(value).__name__}",
+        code="invalid_type",
+        field="type",
+    )
+
+
+def normalize_rel_type(value: Any) -> str:
+    """Normalize a relation type string or `@relation` class to its stored name."""
+    if not isinstance(value, str):
+        value = type_name(value)
     text = value.strip()
     text = _CAMEL_1.sub(r"\1_\2", text)
     text = _CAMEL_2.sub(r"\1_\2", text)
@@ -346,6 +371,30 @@ class Entity:
                 pinned[key] = entry
         return pinned
 
+    @property
+    def link(self) -> Any:
+        """Relations named from this entity, as in `contract.link.company`."""
+        return bound_kb(self).entities._links_for(self)
+
+
+def bind_entity(entity: Entity, kb: Any) -> Entity:
+    """Attach a stored entity to the knowledge base that loaded it."""
+    if entity is not None:
+        object.__setattr__(entity, "_kb", kb)
+    return entity
+
+
+def bound_kb(entity: Entity) -> Any:
+    """Return the knowledge base that produced `entity`."""
+    kb = getattr(entity, "_kb", None)
+    if kb is None:
+        raise ValidationError(
+            "this entity is not attached to a knowledge base",
+            code="unbound_entity",
+            field="entity",
+        )
+    return kb
+
 
 @dataclass
 class Relation:
@@ -413,6 +462,20 @@ class Comment:
     body: str
     by: str | None
     at: str
+
+
+def stored_id(value: Any, *kinds: type) -> str:
+    """Return `value.id` for a stored record, or `value` when it is already an id string."""
+    if kinds and isinstance(value, kinds):
+        return value.id
+    if isinstance(value, str):
+        return value
+    expected = ", ".join(kind.__name__ for kind in kinds) if kinds else "record"
+    raise ValidationError(
+        f"expected a {expected} or id, got {type(value).__name__}",
+        code="invalid_id",
+        field="id",
+    )
 
 
 @dataclass

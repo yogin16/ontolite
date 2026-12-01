@@ -192,12 +192,12 @@ class Evidences:
     """M:N — attaches tamper-evident `Evidence` to the control(s) it substantiates."""
 
 
-@relation(from_types=["Evidence"], to_types=["Owner"], from_max=1)
+@relation(from_types=["Evidence"], to_types=["Owner"], from_max=1, from_name="collector", to_name="collected_evidence")
 class CollectedBy:
     """N:1 — records which `Owner` (human or automation principal) collected an `Evidence` artifact."""
 
 
-@relation(from_types=["Evidence"], to_types=["Owner"], from_max=1)
+@relation(from_types=["Evidence"], to_types=["Owner"], from_max=1, from_name="reviewer", to_name="reviewed_evidence")
 class ReviewedBy:
     """N:1 — records which `Owner` (auditor/CCO) reviewed an `Evidence` artifact."""
 

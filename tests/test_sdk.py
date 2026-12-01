@@ -39,8 +39,8 @@ class Page(Definition):
 
 
 class Person:
-    employer: link(Company, type="WORKS_AT")
-    teams: list[Company]
+    employer: link(Company, type="WORKS_AT", to_name="employees")
+    teams: link(list[Company], type="HAS_TEAMS", to_name="team_members")
 
 
 @relation(from_types=["Person"], to_types=["Definition"], to_max=1)

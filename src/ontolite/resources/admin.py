@@ -42,6 +42,7 @@ from ..schema import (
     classify_schema_patch,
     entity_type_row,
     propose_schema_patch,
+    store_link_names,
     suggest_types,
     validate_constraints,
 )
@@ -272,10 +273,36 @@ class _SchemaResource:
         from_max: int | None = None,
         to_max: int | None = None,
         synonyms: list[str] | None = None,
+        from_name: str | None = None,
+        to_name: str | None = None,
     ) -> None:
-        """Define or update a relation type, endpoint constraints, and cardinality (`'N:1'`, `'1:N'`, `'1:1'`, `'M:N'`)."""
+        """Define or update a relation type, endpoint constraints, and cardinality (`'N:1'`, `'1:N'`, `'1:1'`, `'M:N'`).
+
+        `from_name` and `to_name` are the side names used by `entity.link`, one on each endpoint.
+        """
         kb = self._kb
         rel_type = normalize_rel_type(type)
+        source_side = validate_ident(from_name, what="link") if from_name else None
+        target_side = validate_ident(to_name, what="link") if to_name else None
+        for owner, side in (
+            *[(str(item), source_side) for item in (from_types or [])],
+            *[(str(item), target_side) for item in (to_types or [])],
+        ):
+            if not side:
+                continue
+            try:
+                found, _direction = kb.catalog.link_side(owner, side)
+            except ValidationError as exc:
+                if exc.code != "unknown_link":
+                    raise
+                continue
+            if found.type != rel_type:
+                raise ValidationError(
+                    f"{owner}.{side} is already the side name for {found.type}. "
+                    "Set from_name or to_name so each link has its own name.",
+                    code="duplicate_link_name",
+                    field=side,
+                )
         norm_from_max, norm_to_max = _resolve_cardinality(
             cardinality,
             from_max=from_max,
@@ -308,6 +335,7 @@ class _SchemaResource:
                     dumps(list(synonyms or [])),
                 ),
             )
+            store_link_names(kb.db, kb.namespace, rel_type, source_side, target_side)
         kb._catalog = None
 
     def suggest(self, min_nodes: int = 3):
@@ -476,6 +504,8 @@ class _SchemaResource:
                         from_max=spec.get("from_max"),
                         to_max=spec.get("to_max"),
                         synonyms=spec.get("synonyms"),
+                        from_name=spec.get("from_name"),
+                        to_name=spec.get("to_name"),
                     )
                     summary["relations_upserted"].append(rel_type)
 
@@ -536,6 +566,7 @@ class _SchemaResource:
                         "DELETE FROM ol_relation_type WHERE namespace = ? AND type = ?",
                         (kb.namespace, rel_type),
                     )
+                    store_link_names(kb.db, kb.namespace, rel_type, None, None)
                     kb._catalog = None
                     summary["relations_removed"].append(rel_type)
 

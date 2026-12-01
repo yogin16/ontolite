@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import builtins
+import weakref
 from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from .._primitives import UNSET as _UNSET
@@ -23,14 +25,16 @@ from ..models import (
     Page,
     ValidationError,
     Warning,
+    bind_entity,
     dumps,
     entity_id,
     loads,
     normalize_rel_type,
+    type_name,
     validate_ident,
 )
 from ..rows import entity_from_revision_row, entity_from_row, evidence_from_row, non_duplicate_from_row
-from ..schema import Catalog, check_entity, descendant_types
+from ..schema import Catalog, check_entity, descendant_types, read_entity_object
 from ..stages._text import document_text, score_documents
 from ..stages.resolve import fuzzy_score
 from ._merge import execute_merge, execute_unmerge
@@ -38,6 +42,7 @@ from ._merge import merge_from_row as _merge_from_row
 from ._paging import cursor_decode as _cursor_decode
 from ._paging import cursor_encode as _cursor_encode
 from ._paging import iterate_pages, paginate_rows
+from .links import entity_links, set_links
 
 if TYPE_CHECKING:
     from ..kb import KB
@@ -305,13 +310,17 @@ class _EntitySet:
         )
 
     def linked_to(self, relation: str, entity: str) -> _EntitySet:
-        """Return a narrowed ObjectSet containing entities linked to `entity` via `relation`."""
-        rel_type = normalize_rel_type(str(relation))
+        """Return a narrowed ObjectSet containing entities linked to `entity` via `relation`.
+
+        `relation` may be a name or an `@relation` class. `entity` may be an `Entity` or an id.
+        """
+        rel_type = normalize_rel_type(relation)
+        eid, _, _ = self._kb._canonical(entity)
         new_filters = dict(self._filters)
-        new_filters["linked_to"] = (rel_type, entity)
+        new_filters["linked_to"] = (rel_type, eid)
         return self._clone(
             filters=new_filters,
-            spec={"op": "filter", "source": self._spec, "linked_to": [rel_type, entity]},
+            spec={"op": "filter", "source": self._spec, "linked_to": [rel_type, eid]},
         )
 
     def external_id(self, system: str, value: str) -> _EntitySet:
@@ -342,6 +351,11 @@ class _EntitySet:
             spec={"op": "limit", "source": self._spec, "limit": max(1, int(n))},
         )
 
+    @property
+    def link(self) -> Any:
+        """Follow a relation by the side name declared on `@relation`, as in `.link.contracts`."""
+        return set_links(self)
+
     def pivot(
         self,
         relation: str,
@@ -351,8 +365,11 @@ class _EntitySet:
         as_of: Any = None,
         known_at: Any = None,
     ) -> _EntitySet:
-        """Follow `relation` (`'out'`, `'in'`, or `'both'`) to produce a lazy ObjectSet of linked entities."""
-        rel_type = normalize_rel_type(str(relation))
+        """Follow `relation` (`'out'`, `'in'`, or `'both'`) to produce a lazy ObjectSet of linked entities.
+
+        `relation` may be a name or an `@relation` class. `target_type` may be a name or an `@entity` class.
+        """
+        rel_type = normalize_rel_type(relation)
         if direction not in {"out", "in", "both"}:
             raise ValidationError("direction must be 'out', 'in', or 'both'", code="invalid_argument", field="direction")
         resolved_target: str | None = None
@@ -788,11 +805,25 @@ def _normalize_fields(fields: str | list[str] | tuple[str, ...]) -> list[str]:
 class _EntityResource:
     def __init__(self, kb: KB):
         self._kb = kb
+        self._saved_objects: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+    def _only(self, entity: Entity) -> _EntitySet:
+        """Return an ObjectSet containing just this stored entity."""
+        return _EntitySet(
+            self._kb,
+            entity.type,
+            spec={"op": "ids", "ids": [entity.id]},
+            id_resolver=lambda: {entity.id},
+        )
+
+    def _links_for(self, entity: Entity) -> Any:
+        """Return the side-named links of a stored entity."""
+        return entity_links(entity)
 
     def create(
         self,
-        name: str,
-        type: str,
+        name: Any,
+        type: Any = None,
         *,
         id: str | None = None,
         domain: Any = _UNSET,
@@ -805,23 +836,50 @@ class _EntityResource:
         event_time: Any = None,
         schema_mode: str | None = None,
     ) -> Entity:
-        """Create a new entity and record its initial bi-temporal revision; fails if it already exists."""
+        """Create a new entity and return it. `type` may be a name or an `@entity` class.
+
+        Pass a model instance to read its type and properties:
+        `kb.entities.create(Company(name="Acme", key="ACME"))`.
+        The returned `Entity` can be passed anywhere an id is accepted. Fails if the entity already exists.
+        """
+        if not isinstance(name, str):
+            if type is not None:
+                raise ValidationError(
+                    "an entity object already carries its type",
+                    code="invalid_argument",
+                    field="type",
+                )
+            return self._create_from_object(
+                name,
+                id=id,
+                domain=domain,
+                aliases=aliases,
+                props=props,
+                properties=properties,
+                external_ids=external_ids,
+                source_times=source_times,
+                source=source,
+                event_time=event_time,
+                schema_mode=schema_mode,
+            )
+        if type is None:
+            raise ValidationError("type is required", code="missing_field", field="type")
         kb = self._kb
         when = kb.now()
         eff_event_time = _time(event_time, "event_time") if event_time is not None else None
-        type_name = kb._resolve_type_name(type)
+        resolved_type = kb._resolve_type_name(type)
         if id:
-            eid, _, parsed_name = kb._canonical(str(id))
+            eid, _, parsed_name = kb._canonical(id if isinstance(id, Entity) else str(id))
             if not name:
                 name = parsed_name
         else:
-            eid = entity_id(type_name, name)
+            eid = entity_id(resolved_type, name)
         merged_props = dict(props or {})
         merged_props.update(properties or {})
         with kb.db.transaction():
             entity = kb._upsert_entity(
                 eid=eid,
-                type_name=type_name,
+                type_name=resolved_type,
                 name=name,
                 aliases=list(aliases or []),
                 props=merged_props,
@@ -840,6 +898,77 @@ class _EntityResource:
             raise ValidationError("entity was not stored", code="validation")
         return entity
 
+    def _create_from_object(
+        self,
+        obj: Any,
+        *,
+        id: str | None = None,
+        domain: Any = _UNSET,
+        aliases: list[str] | None = None,
+        props: dict[str, Any] | None = None,
+        properties: dict[str, Any] | None = None,
+        external_ids: dict[str, Any] | None = None,
+        source_times: dict[str, Any] | None = None,
+        source: str | None = None,
+        event_time: Any = None,
+        schema_mode: str | None = None,
+        _seen: dict[int, Entity] | None = None,
+    ) -> Entity:
+        if isinstance(obj, Entity):
+            return obj
+        if isinstance(obj, type):
+            raise ValidationError(
+                "pass a model instance, or create(name, Type)",
+                code="invalid_argument",
+                field="name",
+            )
+        cached = self._saved_objects.get(obj)
+        if cached is not None:
+            return cached
+        seen = {} if _seen is None else _seen
+        key = builtins.id(obj)
+        if key in seen:
+            return seen[key]
+        spec = read_entity_object(obj)
+        merged_props = dict(spec["props"])
+        merged_props.update(props or {})
+        merged_props.update(properties or {})
+        chosen_domain = domain
+        if chosen_domain is _UNSET and spec.get("domain") is not None:
+            chosen_domain = spec["domain"]
+        entity = self.create(
+            spec["name"],
+            spec["type"],
+            id=id if id is not None else spec.get("id"),
+            domain=chosen_domain,
+            aliases=list(spec["aliases"] if aliases is None else aliases),
+            props=merged_props,
+            external_ids=dict(spec["external_ids"] if external_ids is None else external_ids),
+            source_times=dict(spec["source_times"] if source_times is None else source_times),
+            source=source,
+            event_time=event_time,
+            schema_mode=schema_mode,
+        )
+        seen[key] = entity
+        try:
+            self._saved_objects[obj] = entity
+        except TypeError:
+            pass
+        for rel_type, values in spec["links"]:
+            for value in values:
+                if isinstance(value, (str, Entity)):
+                    target: Any = value
+                else:
+                    target = self._create_from_object(
+                        value,
+                        source=source,
+                        event_time=event_time,
+                        schema_mode=schema_mode,
+                        _seen=seen,
+                    )
+                self._kb.relations.create(entity, rel_type, target, event_time=event_time, schema_mode=schema_mode)
+        return entity
+
     def get(
         self,
         entity_id_: str,
@@ -847,14 +976,14 @@ class _EntityResource:
         as_of: Any = None,
         known_at: Any = None,
     ) -> Entity | None:
-        """Fetch an entity by id, optionally time-traveling to `(as_of, known_at)`."""
+        """Fetch an entity by `Entity` or id, optionally time-traveling to `(as_of, known_at)`."""
         eid, _, _ = self._kb._canonical(entity_id_)
         if as_of is None and known_at is None:
             return self._kb._entity(eid, include_hidden=False)
         return self._kb._entity_at(eid, as_of=as_of, known_at=known_at, fallback_to_first=False)
 
     def versions(self, entity_id_: str) -> list[Entity]:
-        """Return all stored bi-temporal revisions of `entity_id_` in reverse chronological order."""
+        """Return all stored bi-temporal revisions of an entity or id, newest first."""
         kb = self._kb
         eid, _, _ = kb._canonical(entity_id_)
         rows = kb.db.fetchall(
@@ -868,7 +997,7 @@ class _EntityResource:
         if not rows:
             raise NotFoundError(f"{eid} was not found", code="not_found", field="id")
         current_row = kb._entity_row(eid)
-        return [entity_from_revision_row(row, current_row=current_row) for row in rows]
+        return [bind_entity(entity_from_revision_row(row, current_row=current_row), kb) for row in rows]
 
     def pin(self, entity_id_: str, fields: str | list[str], *, by: str) -> Entity:
         """Pin one or more property fields on an entity so automatic writes cannot overwrite them."""
@@ -1360,7 +1489,7 @@ class _EntityResource:
         )
 
     def of(self, type_name: str, *, include_subtypes: bool = False) -> _EntitySet:
-        """Return a catalog-validated composable ObjectSet scoped to `type_name`."""
+        """Return a composable ObjectSet scoped to a type name or `@entity` class."""
         return _EntitySet(self._kb, type_name, include_subtypes=include_subtypes)
 
     def implementing(self, interface_name: str) -> _EntitySet:
@@ -1393,7 +1522,8 @@ class _EntityResource:
         clauses = ["namespace = ?", "archived_at IS NULL", "merged_into IS NULL"]
         params: list[Any] = [kb.namespace]
         if type:
-            resolved = kb.catalog.resolve_type(str(type)) or str(type)
+            label = type if isinstance(type, str) else type_name(type)
+            resolved = kb.catalog.resolve_type(label) or label
             type_names = [resolved]
             if include_subtypes:
                 type_names.extend(descendant_types(kb.catalog, resolved))
@@ -1466,19 +1596,24 @@ class _EntityResource:
             clauses.append("archived_at IS NULL")
         type_names: list[str] = []
         if kwargs.get("types") is not None:
-            raw_types = [kb.catalog.resolve_type(str(t)) or str(t) for t in kwargs["types"]]
+            raw_types = []
+            for item in kwargs["types"]:
+                label = item if isinstance(item, str) else type_name(item)
+                raw_types.append(kb.catalog.resolve_type(label) or label)
             if not raw_types:
                 if mode == "count":
                     return 0
                 if mode == "aggregate":
                     return 0 if (op or "").lower() == "count" else None
-                return Page(items=[], next_cursor=None, has_more=False)
+                return Page(items=[], next_cursor=None)
             type_names = list(dict.fromkeys(raw_types))
             marks = ", ".join("?" for _ in type_names)
             clauses.append(f"type IN ({marks})")
             params.extend(type_names)
         elif kwargs.get("type"):
-            raw = str(kwargs["type"])
+            raw = kwargs["type"]
+            if not isinstance(raw, str):
+                raw = type_name(raw)
             resolved = kb.catalog.resolve_type(raw) or raw
             type_names = [resolved]
             if kwargs.get("include_subtypes"):
@@ -1495,7 +1630,7 @@ class _EntityResource:
                     return 0
                 if mode == "aggregate":
                     return 0 if (op or "").lower() == "count" else None
-                return Page(items=[], next_cursor=None, has_more=False)
+                return Page(items=[], next_cursor=None)
             or_parts: list[str] = []
             for batch in chunked(id_list):
                 marks = ", ".join("?" for _ in batch)
@@ -1537,8 +1672,8 @@ class _EntityResource:
                     code="invalid_where",
                     field="linked_to",
                 )
-            rel_type = normalize_rel_type(str(pair[0]))
-            other, _, _ = kb._canonical(str(pair[1]))
+            rel_type = normalize_rel_type(pair[0])
+            other, _, _ = kb._canonical(pair[1])
             clauses.append(
                 """id IN (
                     SELECT from_id FROM ol_relation

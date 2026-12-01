@@ -57,7 +57,7 @@ Copy [`skills/ontolite-memory/SKILL.md`](skills/ontolite-memory/SKILL.md) into `
 ```python
 from typing import Annotated
 import ontolite
-from ontolite import Schema, entity, indexed, prop, relation
+from ontolite import Schema, entity, prop, relation
 
 @entity
 class Company:
@@ -74,13 +74,13 @@ class FOR_COMPANY:
     pass
 
 with ontolite.open("ledger.db", schema=Schema.from_models(Company, Contract, FOR_COMPANY)) as kb:
-    kb.entities.create("Acme Corp", "Company", props={"key": "ACME", "tier": "enterprise"})
-    kb.entities.create("MSA-2026", "Contract", props={"code": "MSA-2026", "value_cents": 250_000})
-    kb.relations.create("contract:msa-2026", "FOR_COMPANY", "company:acme", event_time="2026-01-15")
+    acme = kb.entities.create(Company(name="Acme Corp", key="ACME", tier="enterprise"))
+    msa = kb.entities.create(Contract(name="MSA-2026", code="MSA-2026", value_cents=250_000))
+    msa.link.company.set(acme, event_time="2026-01-15")
 
-    # Lazy composable queries, bi-temporal history, and read-only SQL views
-    enterprise_contracts = kb.entities.of("Company").where(tier="enterprise").pivot("FOR_COMPANY", direction="in").all()
-    history = kb.entities.versions("company:acme")
+    # The same relation, addressed from the other side
+    enterprise_contracts = kb.entities.of(Company).where(tier="enterprise").link.contracts.all()
+    history = kb.entities.versions(acme)
     as_of_jan = kb.retrieve("Acme contract", as_of="2026-01-20").context
 ```
 

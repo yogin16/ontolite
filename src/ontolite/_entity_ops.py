@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from ._primitives import is_visible, merge_source_times, parse_source_times, parse_time
-from .models import ConflictError, Entity, ValidationError, Warning, dumps, slug
+from .models import ConflictError, Entity, ValidationError, Warning, bind_entity, dumps, slug
 from .rows import entity_from_revision_row, entity_from_row
 from .survivorship import resolve_field_rule, split_survivorship
 
@@ -143,7 +143,7 @@ def entity_at(
     chosen = pick_entity_revision(rows, as_of_n, known_n, fallback_to_first=fallback_to_first)
     if chosen is None:
         return None
-    return entity_from_revision_row(chosen, current_row=kb._entity_row(eid))
+    return bind_entity(entity_from_revision_row(chosen, current_row=kb._entity_row(eid)), kb)
 
 
 def _infer_source_updated(source: str | None, incoming_source_times: dict[str, dict[str, str]]) -> str | None:
@@ -520,4 +520,4 @@ def upsert_entity(
             changed_props=changed_props,
         )
         return entity
-    return current
+    return bind_entity(current, kb)

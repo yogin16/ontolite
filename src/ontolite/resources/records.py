@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from ..models import (
     Comment,
     Decision,
+    Entity,
     NotFoundError,
     Page,
     Preference,
@@ -15,6 +16,7 @@ from ..models import (
     decision_id,
     dumps,
     preference_id,
+    stored_id,
 )
 from ..rows import comment_from_row, decision_from_row, preference_from_row
 from ._paging import cursor_decode, paginate_rows
@@ -56,17 +58,26 @@ class _PreferenceResource:
         if stance not in {"preference", "avoid"}:
             raise ValidationError("stance must be preference or avoid", code="invalid_stance", field="stance")
         strength = _unit(spec.get("strength"), "strength")
-        subject, _, _ = kb._canonical(str(spec["subject"]))
-        value = str(spec["value"])
-        if ":" in value:
-            ensured = kb._ensure_ref(value, when, kb.schema_mode, warnings, False)
-            value = ensured[0] if ensured else value
+        subject_raw = spec["subject"] if isinstance(spec["subject"], Entity) else str(spec["subject"])
+        subject, _, _ = kb._canonical(subject_raw)
+        value_raw = spec["value"]
+        if isinstance(value_raw, Entity):
+            ensured = kb._ensure_ref(value_raw, when, kb.schema_mode, warnings, False)
+            value = ensured[0] if ensured else value_raw.id
+        else:
+            value = str(value_raw)
+            if ":" in value:
+                ensured = kb._ensure_ref(value, when, kb.schema_mode, warnings, False)
+                value = ensured[0] if ensured else value
         about = None
         if spec.get("about_entity"):
-            ensured = kb._ensure_ref(str(spec["about_entity"]), when, kb.schema_mode, warnings, False)
+            about_raw = spec["about_entity"]
+            if not isinstance(about_raw, Entity):
+                about_raw = str(about_raw)
+            ensured = kb._ensure_ref(about_raw, when, kb.schema_mode, warnings, False)
             about = ensured[0] if ensured else None
         if kb._entity_row(subject) is None:
-            kb._ensure_ref(str(spec["subject"]), when, kb.schema_mode, warnings, False)
+            kb._ensure_ref(subject_raw, when, kb.schema_mode, warnings, False)
         pid = spec.get("id") or preference_id(subject, stance, str(spec["key"]), value)
         current = kb.db.fetchone(
             "SELECT * FROM ol_preference WHERE namespace = ? AND id = ? AND is_current = 1",
@@ -99,16 +110,18 @@ class _PreferenceResource:
         )
         return preference_from_row(row)
 
-    def get(self, preference_id_: str) -> Preference | None:
-        """Fetch the active revision of a preference by id."""
+    def get(self, preference_id_: Any) -> Preference | None:
+        """Fetch the active revision of a preference by record or id."""
+        preference_id_ = stored_id(preference_id_, Preference)
         row = self._kb.db.fetchone(
             "SELECT * FROM ol_preference WHERE namespace = ? AND id = ? AND is_current = 1",
             (self._kb.namespace, preference_id_),
         )
         return preference_from_row(row) if row else None
 
-    def update(self, preference_id_: str, **kwargs) -> Preference:
+    def update(self, preference_id_: Any, **kwargs) -> Preference:
         """Append a new revision to an existing preference."""
+        preference_id_ = stored_id(preference_id_, Preference)
         current = self.get(preference_id_)
         if current is None:
             raise NotFoundError(f"{preference_id_} was not found", code="not_found", field="id")
@@ -118,7 +131,12 @@ class _PreferenceResource:
         if "strength" in kwargs:
             strength = _unit(kwargs["strength"], "strength")
         if "about_entity" in kwargs:
-            about = kwargs["about_entity"]
+            about_raw = kwargs["about_entity"]
+            if isinstance(about_raw, Entity):
+                ensured = self._kb._ensure_ref(about_raw, self._kb.now(), self._kb.schema_mode, [], False)
+                about = ensured[0] if ensured else about_raw.id
+            else:
+                about = about_raw
         if "event_time" in kwargs:
             event_time = _time(kwargs["event_time"], "event_time")
         for field_name in kwargs.get("clear") or []:
@@ -168,8 +186,9 @@ class _PreferenceResource:
         )
         return paginate_rows(rows, limit, preference_from_row)
 
-    def versions(self, preference_id_: str) -> list[Preference]:
-        """Return all revisions of `preference_id_` in reverse chronological order."""
+    def versions(self, preference_id_: Any) -> list[Preference]:
+        """Return all revisions of a preference or id, newest first."""
+        preference_id_ = stored_id(preference_id_, Preference)
         rows = self._kb.db.fetchall(
             """
             SELECT * FROM ol_preference WHERE namespace = ? AND id = ? ORDER BY revision DESC
@@ -180,8 +199,9 @@ class _PreferenceResource:
             raise NotFoundError(f"{preference_id_} was not found", code="not_found", field="id")
         return [preference_from_row(row) for row in rows]
 
-    def delete(self, preference_id_: str) -> None:
+    def delete(self, preference_id_: Any) -> None:
         """Non-destructively retire an active preference."""
+        preference_id_ = stored_id(preference_id_, Preference)
         current = self.get(preference_id_)
         if current is None:
             raise NotFoundError(f"{preference_id_} was not found", code="not_found", field="id")
@@ -214,16 +234,19 @@ class _DecisionResource:
         kb = self._kb
         actor = spec.get("actor")
         if actor:
-            actor, _, _ = kb._canonical(str(actor))
+            actor_raw = actor if isinstance(actor, Entity) else str(actor)
+            actor, _, _ = kb._canonical(actor_raw)
             if kb._entity_row(actor) is None:
-                kb._ensure_ref(str(spec["actor"]), when, kb.schema_mode, [], False)
+                kb._ensure_ref(actor_raw, when, kb.schema_mode, [], False)
         outcome = spec.get("outcome_entity")
         if outcome:
-            ensured = kb._ensure_ref(str(outcome), when, kb.schema_mode, [], False)
+            outcome_raw = outcome if isinstance(outcome, Entity) else str(outcome)
+            ensured = kb._ensure_ref(outcome_raw, when, kb.schema_mode, [], False)
             outcome = ensured[0] if ensured else None
         alternatives = []
         for item in spec.get("alternative_entities") or []:
-            ensured = kb._ensure_ref(str(item), when, kb.schema_mode, [], False)
+            item_raw = item if isinstance(item, Entity) else str(item)
+            ensured = kb._ensure_ref(item_raw, when, kb.schema_mode, [], False)
             if ensured:
                 alternatives.append(ensured[0])
         did = spec.get("id") or decision_id(actor, str(spec["title"]))
@@ -260,16 +283,18 @@ class _DecisionResource:
         row = kb.db.fetchone("SELECT * FROM ol_decision WHERE namespace = ? AND id = ?", (kb.namespace, did))
         return decision_from_row(row)
 
-    def get(self, decision_id_: str) -> Decision | None:
-        """Fetch a decision by id."""
+    def get(self, decision_id_: Any) -> Decision | None:
+        """Fetch a decision by record or id."""
+        decision_id_ = stored_id(decision_id_, Decision)
         row = self._kb.db.fetchone(
             "SELECT * FROM ol_decision WHERE namespace = ? AND id = ?",
             (self._kb.namespace, decision_id_),
         )
         return decision_from_row(row) if row else None
 
-    def update(self, decision_id_: str, **changes) -> Decision:
+    def update(self, decision_id_: Any, **changes) -> Decision:
         """Update fields on an existing decision."""
+        decision_id_ = stored_id(decision_id_, Decision)
         current = self.get(decision_id_)
         if current is None:
             raise NotFoundError(f"{decision_id_} was not found", code="not_found", field="id")
@@ -299,6 +324,21 @@ class _DecisionResource:
         for key, column in mapping.items():
             if key in changes:
                 fields[column] = changes[key]
+        if isinstance(fields["actor_id"], Entity):
+            fields["actor_id"], _, _ = self._kb._canonical(fields["actor_id"])
+        if isinstance(fields["outcome_id"], Entity):
+            ensured = self._kb._ensure_ref(fields["outcome_id"], when, self._kb.schema_mode, [], False)
+            fields["outcome_id"] = ensured[0] if ensured else fields["outcome_id"].id
+        if isinstance(fields["alternatives"], list):
+            cleaned_alts = []
+            for item in fields["alternatives"]:
+                if isinstance(item, Entity):
+                    ensured = self._kb._ensure_ref(item, when, self._kb.schema_mode, [], False)
+                    if ensured:
+                        cleaned_alts.append(ensured[0])
+                else:
+                    cleaned_alts.append(item)
+            fields["alternatives"] = cleaned_alts
         if isinstance(fields["event_time"], str):
             fields["event_time"] = _time(fields["event_time"], "event_time")
         self._kb.db.execute(
@@ -356,8 +396,9 @@ class _DecisionResource:
         )
         return paginate_rows(rows, lim, decision_from_row)
 
-    def delete(self, decision_id_: str) -> None:
-        """Delete a decision by id."""
+    def delete(self, decision_id_: Any) -> None:
+        """Delete a decision by record or id."""
+        decision_id_ = stored_id(decision_id_, Decision)
         if self.get(decision_id_) is None:
             raise NotFoundError(f"{decision_id_} was not found", code="not_found", field="id")
         self._kb.db.execute(
@@ -379,8 +420,10 @@ class _CommentResource:
         when = kb.now()
         comment_id = _new("comment")
         by_id = None
-        if by:
-            by_id, _, _ = kb._canonical(by) if ":" in by else (by, "", "")
+        if isinstance(by, Entity) or (isinstance(by, str) and ":" in by):
+            by_id, _, _ = kb._canonical(by)
+        elif by:
+            by_id = by
         kb.db.execute(
             """
             INSERT INTO ol_comment (namespace, id, entity_id, body, by_id, created_at)
@@ -413,8 +456,9 @@ class _CommentResource:
         )
         return paginate_rows(rows, limit, comment_from_row)
 
-    def delete(self, comment_id: str) -> None:
-        """Delete a comment by id."""
+    def delete(self, comment_id: Any) -> None:
+        """Delete a comment by record or id."""
+        comment_id = stored_id(comment_id, Comment)
         row = self._kb.db.fetchone(
             "SELECT id FROM ol_comment WHERE namespace = ? AND id = ?",
             (self._kb.namespace, comment_id),

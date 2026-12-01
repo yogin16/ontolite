@@ -25,6 +25,7 @@ from .models import (
     loads,
     normalize_rel_type,
     slug,
+    type_name,
     validate_ident,
 )
 from .protocols import model_name
@@ -94,6 +95,8 @@ class RelationType:
     from_max: int | None = None
     to_max: int | None = None
     synonyms: list[str] = field(default_factory=list)
+    from_name: str | None = None
+    to_name: str | None = None
 
     @property
     def cardinality(self) -> str:
@@ -118,8 +121,10 @@ class Catalog:
     aliases: dict[str, str] = field(default_factory=dict)
     interfaces: dict[str, InterfaceType] = field(default_factory=dict)
 
-    def resolve_type(self, name: str | None) -> str | None:
-        if not name:
+    def resolve_type(self, name: Any) -> str | None:
+        if isinstance(name, type):
+            name = type_name(name)
+        if not isinstance(name, str) or not name:
             return None
         if name in self.entity_types:
             return name
@@ -127,14 +132,16 @@ class Catalog:
         hit = self.aliases.get(folded)
         if hit:
             return hit
-        for type_name in self.entity_types:
-            if type_name.casefold() == folded or slug(type_name) == slug(name):
-                return type_name
+        for entity_type in self.entity_types:
+            if entity_type.casefold() == folded or slug(entity_type) == slug(name):
+                return entity_type
         return None
 
-    def resolve_interface(self, name: str | None) -> str | None:
-        """Resolve an ontology interface name (case- and slug-insensitive)."""
-        if not name:
+    def resolve_interface(self, name: Any) -> str | None:
+        """Resolve an ontology interface name or `@interface` class (case- and slug-insensitive)."""
+        if isinstance(name, type):
+            name = type_name(name)
+        if not isinstance(name, str) or not name:
             return None
         if name in self.interfaces:
             return name
@@ -318,6 +325,105 @@ class Catalog:
                 merged[field_name] = dict(rule)
         return merged
 
+    def type_chain(self, type_name: str) -> list[str]:
+        """This type, then each ancestor. Aliases resolve to the stored type name."""
+        found: list[str] = []
+        seen: set[str] = set()
+        current = self.resolve_type(type_name) or (str(type_name) if type_name else None)
+        while current and current not in seen:
+            seen.add(current)
+            found.append(current)
+            spec = self.entity_types.get(current)
+            current = spec.parent if spec is not None else None
+        return found
+
+    def link_side(self, type_name: str, side: str) -> tuple[RelationType, str]:
+        """Resolve a side name such as `company` to `(relation, direction)`.
+
+        `direction` is `out` when this type is the relation's source and `in` when it is the target.
+        """
+        ident = validate_ident(str(side), what="link")
+        chain = self.type_chain(type_name)
+        label = chain[0] if chain else str(type_name)
+        matches: list[tuple[RelationType, str]] = []
+        for spec in self.relation_types.values():
+            if spec.from_name == ident and any(item in spec.from_types for item in chain):
+                matches.append((spec, "out"))
+            if spec.to_name == ident and any(item in spec.to_types for item in chain):
+                matches.append((spec, "in"))
+        if not matches:
+            raise ValidationError(
+                f"unknown link {ident!r} on {label}",
+                code="unknown_link",
+                field=ident,
+            )
+        if len(matches) > 1:
+            names = ", ".join(sorted({item[0].type for item in matches}))
+            raise ValidationError(
+                f"link {ident!r} on {label} matches {names}",
+                code="ambiguous_link",
+                field=ident,
+            )
+        return matches[0]
+
+    def link_names(self, type_name: str) -> list[str]:
+        """Side names declared for this type and its ancestors."""
+        chain = self.type_chain(type_name)
+        names: list[str] = []
+        for spec in self.relation_types.values():
+            if spec.from_name and any(item in spec.from_types for item in chain) and spec.from_name not in names:
+                names.append(spec.from_name)
+            if spec.to_name and any(item in spec.to_types for item in chain) and spec.to_name not in names:
+                names.append(spec.to_name)
+        return names
+
+
+LINK_NAMES_KEY = "schema:link_names"
+
+
+def load_link_names(db: Any, namespace: str) -> dict[str, dict[str, str]]:
+    """Read per-relation side names stored beside the relation-type rows."""
+    raw = db.fetchone(
+        "SELECT value FROM ol_meta WHERE namespace = ? AND key = ?",
+        (namespace, LINK_NAMES_KEY),
+    )
+    mapping = loads(raw["value"], {}) if raw else {}
+    if not isinstance(mapping, dict):
+        return {}
+    cleaned: dict[str, dict[str, str]] = {}
+    for rel_type, item in mapping.items():
+        if not isinstance(item, dict):
+            continue
+        slot: dict[str, str] = {}
+        if item.get("from_name"):
+            slot["from_name"] = str(item["from_name"])
+        if item.get("to_name"):
+            slot["to_name"] = str(item["to_name"])
+        if slot:
+            cleaned[str(rel_type)] = slot
+    return cleaned
+
+
+def store_link_names(db: Any, namespace: str, rel_type: str, from_name: str | None, to_name: str | None) -> None:
+    """Insert or clear the side names for one relation type."""
+    mapping = load_link_names(db, namespace)
+    slot: dict[str, str] = {}
+    if from_name:
+        slot["from_name"] = from_name
+    if to_name:
+        slot["to_name"] = to_name
+    if slot:
+        mapping[rel_type] = slot
+    else:
+        mapping.pop(rel_type, None)
+    db.execute(
+        """
+        INSERT INTO ol_meta (namespace, key, value) VALUES (?, ?, ?)
+        ON CONFLICT(namespace, key) DO UPDATE SET value = excluded.value
+        """,
+        (namespace, LINK_NAMES_KEY, dumps(mapping)),
+    )
+
 
 def descendant_types(catalog: Catalog, type_name: str) -> list[str]:
     """Child types, then their children. The type itself is not included."""
@@ -357,6 +463,7 @@ def load_catalog(db: Any, namespace: str) -> Catalog:
     constraints_map = loads(raw_constraints["value"], {}) if raw_constraints else {}
     if not isinstance(constraints_map, dict):
         constraints_map = {}
+    link_names = load_link_names(db, namespace)
     raw_ifaces = db.fetchone(
         "SELECT value FROM ol_meta WHERE namespace = ? AND key = ?",
         (namespace, "schema:interfaces"),
@@ -400,6 +507,7 @@ def load_catalog(db: Any, namespace: str) -> Catalog:
             catalog.aliases[alias.casefold()] = spec.name
             catalog.aliases[slug(alias)] = spec.name
     for row in db.fetchall("SELECT * FROM ol_relation_type WHERE namespace = ?", (namespace,)):
+        named = link_names.get(row["type"]) or {}
         spec = RelationType(
             type=row["type"],
             description=row["description"] or "",
@@ -408,6 +516,8 @@ def load_catalog(db: Any, namespace: str) -> Catalog:
             from_max=row["from_max"],
             to_max=row["to_max"],
             synonyms=loads(row["synonyms"], []),
+            from_name=named.get("from_name"),
+            to_name=named.get("to_name"),
         )
         catalog.relation_types[spec.type] = spec
     return catalog
@@ -711,6 +821,8 @@ def catalog_to_schema(catalog: Catalog) -> Schema:
             "from_max": rel.from_max,
             "to_max": rel.to_max,
             "synonyms": list(rel.synonyms),
+            **({"from_name": rel.from_name} if rel.from_name else {}),
+            **({"to_name": rel.to_name} if rel.to_name else {}),
         }
         for rel in catalog.relation_types.values()
     ]
@@ -832,6 +944,10 @@ class Schema:
                 rel_entry["description"] = rel_record.description
             if rel_record.synonyms:
                 rel_entry["synonyms"] = rel_record.synonyms
+            if rel.get("from_name"):
+                rel_entry["from_name"] = str(rel["from_name"])
+            if rel.get("to_name"):
+                rel_entry["to_name"] = str(rel["to_name"])
             relations_doc.append(rel_entry)
 
         return {
@@ -937,6 +1053,8 @@ class Schema:
                     "from_max": from_max,
                     "to_max": to_max,
                     "synonyms": [str(x) for x in (rel.get("synonyms") or [])],
+                    **({"from_name": str(rel["from_name"])} if rel.get("from_name") else {}),
+                    **({"to_name": str(rel["to_name"])} if rel.get("to_name") else {}),
                 }
             )
         return cls(entities, relations, interfaces)
@@ -1026,10 +1144,19 @@ class _Index:
 
 
 class _Link:
-    def __init__(self, rel_type: str, max_count: Any, explicit: bool):
+    def __init__(
+        self,
+        rel_type: str,
+        max_count: Any,
+        explicit: bool,
+        from_name: str | None = None,
+        to_name: str | None = None,
+    ):
         self.rel_type = rel_type
         self.max_count = max_count
         self.explicit = explicit
+        self.from_name = from_name
+        self.to_name = to_name
 
 
 class _Prop:
@@ -1122,11 +1249,23 @@ def indexed(annotation: Any) -> Any:
     return Annotated[annotation, _Index()]
 
 
-def link(annotation: Any, *, type: str, max_count: Any = _UNSET) -> Any:
-    """Mark a model field as a relation to another entity type."""
+def link(
+    annotation: Any,
+    *,
+    type: str,
+    max_count: Any = _UNSET,
+    from_name: str | None = None,
+    to_name: str | None = None,
+) -> Any:
+    """Mark a model field as a relation to another entity type.
+
+    `from_name` and `to_name` override the guessed side names when two links would share one.
+    """
     explicit = max_count is not _UNSET
     stored = None if max_count is _UNSET else max_count
-    return Annotated[annotation, _Link(type, stored, explicit)]
+    source_side = validate_ident(from_name, what="link") if from_name else None
+    target_side = validate_ident(to_name, what="link") if to_name else None
+    return Annotated[annotation, _Link(type, stored, explicit, source_side, target_side)]
 
 
 def _resolve_type_names(items: Any) -> list[str]:
@@ -1199,9 +1338,40 @@ def entity(
             "survivorship": dict(validated_survivorship),
             "implements": impl_names,
         }
+        _install_entity_init(cls)
         return cls
 
     return wrap(_cls) if _cls is not None else wrap
+
+
+def _snake_type_name(name: str) -> str:
+    text = str(name).strip()
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", text)
+    text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", text)
+    text = re.sub(r"[\s\-]+", "_", text)
+    text = re.sub(r"[^A-Za-z0-9_]", "", text)
+    return re.sub(r"_+", "_", text).strip("_").lower()
+
+
+def _pluralize_name(name: str) -> str:
+    if len(name) > 1 and name.endswith("y") and name[-2] not in "aeiou":
+        return name[:-1] + "ies"
+    if name.endswith(("s", "x", "z", "ch", "sh")):
+        return name + "es"
+    return name + "s"
+
+
+def _default_side_name(type_names: list[str], many: bool) -> str | None:
+    """Name a link side from the one type it points at."""
+    if len(type_names) != 1:
+        return None
+    stem = _snake_type_name(type_names[0])
+    if not stem or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", stem):
+        return None
+    word = _pluralize_name(stem) if many else stem
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", word):
+        return None
+    return word
 
 
 def relation(
@@ -1219,8 +1389,18 @@ def relation(
     from_max: int | None = None,
     to_max: int | None = None,
     synonyms: list[str] | None = None,
+    from_name: str | None = None,
+    to_name: str | None = None,
 ):
-    """Attach a relation type to a class (`@relation` or `@relation(from_=..., to=..., cardinality='N:1')`)."""
+    """Attach a relation type to a class (`@relation` or `@relation(from_=..., to=..., cardinality='N:1')`).
+
+    `from_name` is the side name on the source type (`contract.link.company`).
+    `to_name` is the side name on the target type (`company.link.contracts`).
+    When a name is omitted and that end has one type, it is the other type's name:
+    singular when the cardinality is one (`company`), plural when it is many (`contracts`).
+    If two relations would share a side name, compilation fails and names them;
+    set `from_name` or `to_name` on one of them.
+    """
     resolved_from_max, resolved_to_max = resolve_cardinality(
         cardinality,
         from_max=from_max,
@@ -1230,6 +1410,8 @@ def relation(
     )
     resolved_from = _resolve_type_names(from_types) + _resolve_type_names(from_)
     resolved_to = _resolve_type_names(to_types) + _resolve_type_names(to)
+    source_side = validate_ident(from_name, what="link") if from_name else None
+    target_side = validate_ident(to_name, what="link") if to_name else None
 
     def wrap(cls):
         cls.__ontolite_relation__ = {
@@ -1240,6 +1422,8 @@ def relation(
             "from_max": resolved_from_max,
             "to_max": resolved_to_max,
             "synonyms": list(synonyms or []),
+            "from_name": source_side,
+            "to_name": target_side,
         }
         return cls
 
@@ -1412,6 +1596,178 @@ def _hints_of(
     return found
 
 
+def _merged_prop(annotation: Any, prop_spec: _Prop | None, extra_marks: list[Any]) -> tuple[Any, list[Any], _Prop | None]:
+    inner, marks = unwrap_hint(annotation)
+    all_marks = list(marks) + list(extra_marks)
+    for mark in all_marks:
+        if isinstance(mark, _Prop):
+            prop_spec = _merge_props(prop_spec, mark)
+    return inner, all_marks, prop_spec
+
+
+def _field_role(
+    field_name: str,
+    annotation: Any,
+    prop_spec: _Prop | None,
+    extra_marks: list[Any],
+) -> tuple[str, _Prop | None, str | None, bool]:
+    """Classify a model field as `node`, `prop`, or `link`."""
+    inner, all_marks, prop_spec = _merged_prop(annotation, prop_spec, extra_marks)
+    if field_name in _NODE_FIELDS:
+        return "node", prop_spec, None, False
+    origin = get_origin(inner)
+    many = origin in {list, set, tuple}
+    target = inner
+    if many:
+        args = get_args(inner)
+        if args:
+            target, _extra = unwrap_hint(args[0])
+    link_mark = next((mark for mark in all_marks if isinstance(mark, _Link)), None)
+    scalar = None if many else _scalar_kind(inner)
+    if scalar is not None or (many and isinstance(target, type) and _scalar_kind(target) is not None):
+        return "prop", prop_spec, None, many
+    if isinstance(target, type):
+        rel = link_mark.rel_type if link_mark is not None else "has_" + field_name
+        return "link", prop_spec, normalize_rel_type(rel), many
+    return "prop", prop_spec, None, many
+
+
+def _field_default(cls: type, field_name: str, prop_spec: _Prop | None) -> Any:
+    if prop_spec is not None:
+        if prop_spec.default_factory is not None:
+            return prop_spec.default_factory()
+        if prop_spec.default is not _UNSET:
+            return prop_spec.default
+    raw = cls.__dict__.get(field_name, _UNSET)
+    if raw is _UNSET or isinstance(raw, (_Prop, _Link)):
+        return _UNSET
+    return raw
+
+
+def _install_entity_init(cls: type) -> None:
+    """Give a plain `@entity` class a keyword constructor. Dataclasses and Pydantic keep their own."""
+    if "__init__" in cls.__dict__ or hasattr(cls, "__dataclass_fields__") or _pydantic_fields(cls) is not None:
+        return
+    specs = _hints_of(cls)
+
+    def __init__(self, name: Any = None, **kwargs: Any) -> None:
+        if name is not None:
+            kwargs.setdefault("name", name)
+        known = set(_NODE_FIELDS)
+        roles: dict[str, tuple[str, _Prop | None, str | None, bool]] = {}
+        for field_name, annotation, _required, prop_spec, extra_marks in specs:
+            known.add(field_name)
+            roles[field_name] = _field_role(field_name, annotation, prop_spec, extra_marks)
+        unknown = sorted(set(kwargs) - known)
+        if unknown:
+            raise ValidationError(
+                f"unknown field {unknown[0]!r} on {cls.__name__}",
+                code="unknown_key",
+                field=unknown[0],
+            )
+        for node in _NODE_FIELDS:
+            if node in kwargs:
+                setattr(self, node, kwargs[node])
+        for field_name, annotation, _required, prop_spec, extra_marks in specs:
+            if field_name in _NODE_FIELDS:
+                continue
+            role, merged, _rel, _many = roles[field_name]
+            if field_name in kwargs:
+                setattr(self, field_name, kwargs[field_name])
+                continue
+            default = _field_default(cls, field_name, merged)
+            if default is not _UNSET:
+                setattr(self, field_name, default)
+                continue
+            if role == "link" or is_optional(annotation):
+                setattr(self, field_name, None)
+                continue
+            raise ValidationError(
+                f"{cls.__name__} requires {field_name}",
+                code="missing_field",
+                field=field_name,
+            )
+
+    cls.__init__ = __init__
+
+
+def read_entity_object(obj: Any) -> dict[str, Any]:
+    """Read type, node columns, props, and link fields from a model instance."""
+    cls = type(obj)
+    if callable(getattr(obj, "model_dump", None)):
+        raw_values = dict(obj.model_dump())
+    elif hasattr(cls, "__dataclass_fields__"):
+        raw_values = {item.name: getattr(obj, item.name) for item in dataclasses.fields(obj)}
+    else:
+        raw_values = {key: value for key, value in getattr(obj, "__dict__", {}).items() if not str(key).startswith("_")}
+    specs = _hints_of(cls)
+    node: dict[str, Any] = {}
+    props: dict[str, Any] = {}
+    links: list[tuple[str, list[Any]]] = []
+    identity: list[str] = []
+    opts = _own(cls, "__ontolite_entity__")
+    identity.extend(str(item) for item in (opts.get("identity_fields") or []))
+    seen: set[str] = set()
+    for field_name, annotation, _required, prop_spec, extra_marks in specs:
+        seen.add(field_name)
+        role, merged, rel_type, many = _field_role(field_name, annotation, prop_spec, extra_marks)
+        if merged is not None and merged.identity and field_name not in identity:
+            identity.append(field_name)
+        if field_name in raw_values:
+            value = raw_values[field_name]
+        elif hasattr(obj, field_name):
+            value = getattr(obj, field_name)
+        else:
+            value = _field_default(cls, field_name, merged)
+        if value is _UNSET or isinstance(value, (_Prop, _Link)):
+            continue
+        if role == "node":
+            node[field_name] = value
+        elif role == "link":
+            if value is None:
+                continue
+            items = list(value) if many or isinstance(value, (list, tuple, set)) else [value]
+            items = [item for item in items if item is not None]
+            if items and rel_type is not None:
+                links.append((rel_type, items))
+        else:
+            props[field_name] = value
+    for key, value in raw_values.items():
+        if key in seen or str(key).startswith("_") or isinstance(value, (_Prop, _Link)):
+            continue
+        if key in _NODE_FIELDS:
+            node.setdefault(key, value)
+        else:
+            props.setdefault(key, value)
+    name = node.get("name")
+    if not name:
+        for field_name in identity:
+            candidate = props.get(field_name)
+            if candidate is None:
+                candidate = node.get(field_name)
+            if candidate not in (None, ""):
+                name = str(candidate)
+                break
+    if not name:
+        raise ValidationError(
+            f"{cls.__name__} needs a name or an identity field",
+            code="missing_field",
+            field="name",
+        )
+    type_label = _type_name(cls) if _own(cls, "__ontolite_entity__") or _own(cls, "__ontolite_interface__") else cls.__name__
+    return {
+        "type": type_label,
+        "name": str(name),
+        "id": node.get("id"),
+        "domain": node.get("domain"),
+        "aliases": list(node.get("aliases") or []),
+        "external_ids": dict(node.get("external_ids") or {}),
+        "source_times": dict(node.get("source_times") or {}),
+        "props": props,
+        "links": links,
+    }
+
+
 def _type_name(cls: type) -> str:
     options = _own(cls, "__ontolite_entity__")
     return options.get("name") or cls.__name__
@@ -1562,6 +1918,8 @@ def _extract_field_specs(
                 "from_max": from_max,
                 "to_max": None,
                 "synonyms": [],
+                "from_name": link_mark.from_name if link_mark is not None else None,
+                "to_name": link_mark.to_name if link_mark is not None else None,
             }
         )
     return props, required, index, survivorship, identity_fields, constraints
@@ -1675,6 +2033,8 @@ def _compile_models(models: list[type]) -> tuple[list[dict], list[dict], list[di
                     "from_max": rel.get("from_max"),
                     "to_max": rel.get("to_max"),
                     "synonyms": list(rel.get("synonyms") or []),
+                    "from_name": rel.get("from_name"),
+                    "to_name": rel.get("to_name"),
                 }
             )
             continue
@@ -1767,6 +2127,43 @@ def _compile_models(models: list[type]) -> tuple[list[dict], list[dict], list[di
                 "implements": implements,
                 "constraints": validate_constraints(constraints),
             }
+        )
+    for spec in relations.values():
+        from_types = [str(item) for item in spec.get("from_types") or []]
+        to_types = [str(item) for item in spec.get("to_types") or []]
+        self_link = len(from_types) == 1 and from_types == to_types
+        if not spec.get("from_name") and not self_link:
+            guessed = _default_side_name(to_types, spec.get("from_max") != 1)
+            if guessed:
+                spec["from_name"] = guessed
+        if not spec.get("to_name") and not self_link:
+            guessed = _default_side_name(from_types, spec.get("to_max") != 1)
+            if guessed:
+                spec["to_name"] = guessed
+    buckets: dict[tuple[str, str], list[str]] = {}
+    for spec in relations.values():
+        for owners, side in (
+            (spec.get("from_types") or [], spec.get("from_name")),
+            (spec.get("to_types") or [], spec.get("to_name")),
+        ):
+            if not side:
+                continue
+            for owner in owners:
+                slot = buckets.setdefault((str(owner), str(side)), [])
+                if spec["type"] not in slot:
+                    slot.append(spec["type"])
+    clashes: list[str] = []
+    for (owner, side), rels in buckets.items():
+        if len(rels) <= 1:
+            continue
+        clashes.append(f"{owner}.{side} ({', '.join(sorted(rels))})")
+    if clashes:
+        shared = "; ".join(sorted(clashes))
+        raise ValidationError(
+            f"these link names are shared by more than one relation: {shared}. "
+            "Set from_name or to_name on one of them so each link has its own name.",
+            code="duplicate_link_name",
+            field="from_name",
         )
     return entities, list(relations.values()), list(interfaces.values())
 
