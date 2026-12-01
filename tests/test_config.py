@@ -195,6 +195,7 @@ traversal = "ppr"
 [profiles.ci.tiers]
 level = "light"
 max_tier = "light"
+traversal = "bfs"
 """
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "ontolite.toml"
@@ -205,6 +206,7 @@ max_tier = "light"
                 self.assertTrue(kb.vector_cache)
                 self.assertEqual(kb.level, "light")
                 self.assertEqual(kb.max_tier, "light")
+                self.assertEqual(kb.traversal, "bfs")
 
     def test_config_validation_errors(self):
         with tempfile.TemporaryDirectory() as tmp:

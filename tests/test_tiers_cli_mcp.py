@@ -377,6 +377,8 @@ class TiersCliMcpTest(unittest.TestCase):
             )
             fake_stdin = mock.Mock(buffer=io.BytesIO(framed_in))
             fake_stdout = mock.Mock(buffer=io.BytesIO())
+            # Python 3.14 argparse calls os.isatty(stdout.fileno()) while building help.
+            fake_stdout.fileno.return_value = -1
             with mock.patch("sys.stdin", fake_stdin), mock.patch("sys.stdout", fake_stdout):
                 mcp_code = main(["mcp", "--db", db_path, "--config", str(cfg_path), "--profile", "read", "--read-only"])
             self.assertEqual(mcp_code, 0)
