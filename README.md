@@ -134,6 +134,8 @@ kb.proposals.approve(pr.id, body="Verified", by="steward:maya")
 kb.proposals.merge(pr.id, on_conflict="respect_locks", by="steward:maya", discard_branch=True)
 ```
 
+Browse that same flow in [LedgerHub](examples/ledger_hub/README.md), a zero-dependency GitHub-style UI over several ledger repos: `PYTHONPATH=src python3 examples/ledger_hub/server.py --port 8787`.
+
 ### 3. Progressive 4-Tier Ladder (Offline & Free by Default)
 
 Every write and retrieval stage runs deterministically at Tier 0 (`light` / `balanced`), with optional opt-in escalation to `semantic` (embeddings + PPR) or `max` (gray-zone LLM) capped by `max_tier`:
@@ -181,7 +183,7 @@ Browse the full Mintlify-structured handbook starting at [**`docs/README.md`**](
 All examples run 100% offline with zero API keys (`PYTHONPATH=src python3 examples/<file>.py`):
 
 - [`examples/quickstart.py`](examples/quickstart.py) & [`examples/schema_models.py`](examples/schema_models.py) — core SDK, typed models across all cardinalities, and SQL views
-- [`examples/ledger_hub/`](examples/ledger_hub/README.md) — GitHub-like multi-repo `LedgerService` web UI with Light/Dark themes, `⌘K` command palette, structured PR diffs, human truth lock protection, passive CI checks, MediaSet citations, live AI Agent PR simulation, and passive Actions outbox draining (`PYTHONPATH=src python3 examples/ledger_hub/server.py --port 8787`)
+- [`examples/ledger_hub/`](examples/ledger_hub/README.md) — GitHub-style multi-repo UI for pull requests, human locks, wiki, and MediaSet (`PYTHONPATH=src python3 examples/ledger_hub/server.py --port 8787`)
 - [`examples/legal_fact_intelligence.py`](examples/legal_fact_intelligence.py) — litigation fact graph, Master Chronology, Bates citations, partner verification locks, and `--console` viewer
 - [`examples/compliance_ledger.py`](examples/compliance_ledger.py), [`examples/bordereaux_ledger.py`](examples/bordereaux_ledger.py), [`examples/cx_voc_ledger.py`](examples/cx_voc_ledger.py) — multi-source operational ledgers with survivorship, `Service`, and passive `Maintenance`
 - [`examples/maintenance_cron.py`](examples/maintenance_cron.py), [`examples/custom_protocols.py`](examples/custom_protocols.py), [`examples/tiered_ollama.py`](examples/tiered_ollama.py) — external scheduling, custom stages, and local OpenAI-compatible / Ollama endpoints

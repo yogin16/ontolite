@@ -17,6 +17,20 @@ Flags:
 - `--read-only` — disable approvals, merges, outbox draining, and agent PR simulation
 - `--check` — seed and verify the HTTP router non-interactively (used in CI/smoke tests)
 
+## UI
+
+**Repo directory** — three seeded ledgers, open pull requests, and human locks:
+
+![LedgerHub repo directory](assets/home.png)
+
+**Pull request** — structured diff, MediaSet citations, and a CFO-pinned `value_cents` that merge keeps:
+
+![LedgerHub pull request diff with a pinned field](assets/pull-request.png)
+
+**Records and wiki** — live entities, the pinned contract value, schema mix, and the repo `README` page:
+
+![LedgerHub records table and virtual wiki](assets/records-wiki.png)
+
 ## What It Demonstrates
 
 1. **Ontology-as-Repo Directory (`acme/legal-contracts`, `acme/compliance-controls`, `acme/customer-voice`):**
