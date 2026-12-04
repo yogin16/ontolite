@@ -779,6 +779,157 @@ class _InsertResource:
             result.source_diff = source_diff
             return result
 
+    def _extract_stored_version(
+        self,
+        *,
+        source_id: str,
+        version_id: str,
+        text: str,
+        chunks: list[Any],
+        event_time: Any = None,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> InsertResult:
+        """Run 2-phase extraction over an already-stored `ol_source_version` without rewriting source metadata."""
+        kb = self._kb
+        extraction_mode = kb.tier_config.resolve_override(
+            "extraction",
+            kwargs.get("extraction"),
+            has_llm=kb.llm is not None,
+            has_embedder=kb.embedder is not None,
+        )
+        resolver_mode = kb.tier_config.resolve_override(
+            "resolver",
+            kwargs.get("resolver"),
+            has_llm=kb.llm is not None,
+            has_embedder=kb.embedder is not None,
+        )
+        contradiction_mode = kb.tier_config.resolve_override(
+            "contradiction",
+            kwargs.get("contradiction"),
+            has_llm=kb.llm is not None,
+            has_embedder=kb.embedder is not None,
+        )
+        schema_mode = kwargs.get("schema_mode") or kb.schema_mode
+        extractor = build_extractor(kb, extraction_mode)
+        resolver_obj = build_resolver(kb, resolver_mode)
+        contra_resolver = build_contradiction_resolver(kb, contradiction_mode)
+
+        when = kb.now()
+        payload_event = _time(event_time, "event_time") if event_time else None
+        extraction_label = extraction_mode if isinstance(extraction_mode, str) else "custom"
+        resolver_label = resolver_mode if isinstance(resolver_mode, str) else "custom"
+        contra_label = contradiction_mode if isinstance(contradiction_mode, str) else "custom"
+
+        known_rows = kb.db.fetchall(
+            """
+            SELECT id, type, name, aliases FROM ol_entity
+            WHERE namespace = ? AND archived_at IS NULL AND merged_into IS NULL
+            ORDER BY id
+            LIMIT 500
+            """,
+            (kb.namespace,),
+        )
+        known_entities = [
+            {"id": row["id"], "type": row["type"], "name": row["name"], "aliases": loads(row["aliases"], [])}
+            for row in known_rows
+        ]
+        context = ExtractionContext(
+            source_id=source_id,
+            catalog=kb.catalog,
+            known_entities=known_entities,
+            instructions=kwargs.get("instructions"),
+            prompts=kwargs.get("prompts"),
+        )
+
+        extraction_out = extractor.extract(chunks, context)
+        extracted_payload, entity_chunk_meta, relation_chunk_meta = self._flatten_extraction_chunks(
+            extraction_out, chunks, text
+        )
+        prepared_entities, prepared_relations = self._prepare_facts(
+            extracted_payload,
+            resolver_mode=resolver_mode,
+            resolver_obj=resolver_obj,
+            contradiction_mode=contradiction_mode,
+            contra_resolver=contra_resolver,
+            payload_event=payload_event,
+            when=when,
+            from_text=True,
+        )
+
+        with kb.db.transaction():
+            eff_source = _infer_source(kwargs.get("source"), metadata)
+            result, entity_indexed, relation_indexed = self._commit_facts(
+                extracted_payload,
+                resolver_mode=resolver_mode,
+                resolver_obj=resolver_obj,
+                contradiction_mode=contradiction_mode,
+                contra_resolver=contra_resolver,
+                schema_mode=schema_mode,
+                payload_event=payload_event,
+                when=when,
+                from_text=True,
+                metadata=None,
+                prepared_entities=prepared_entities,
+                prepared_relations=prepared_relations,
+                source=eff_source,
+                survivorship=kwargs.get("survivorship"),
+            )
+            self._attach_chunk_evidence(
+                source_id=source_id,
+                version_id=version_id,
+                entity_indexed=entity_indexed,
+                relation_indexed=relation_indexed,
+                entity_chunk_meta=entity_chunk_meta,
+                relation_chunk_meta=relation_chunk_meta,
+                when=when,
+            )
+            if extraction_out.escalated or extraction_out.tier_used == "llm":
+                kb._write_audit(
+                    stage="extraction",
+                    target_id=source_id,
+                    tier_used=extraction_out.tier_used,
+                    model=extraction_out.model,
+                    verdict="extracted",
+                    reason=f"chunks={len(chunks)}",
+                    confidence=1.0,
+                    meta={
+                        "version_id": version_id,
+                        "entities": len(result.entities),
+                        "relations": len(result.relations),
+                        "escalated": extraction_out.escalated,
+                    },
+                    when=when,
+                )
+            source_diff = None
+            if kwargs.get("replace_source"):
+                source_diff = _replace_source(
+                    kb,
+                    source_id,
+                    version_id,
+                    [relation.id for relation in result.relations],
+                    when,
+                )
+            result.tiers = {
+                "extraction": extraction_out.tier_used,
+                "resolution": result.tiers.get("resolution", resolver_label),
+                "resolver": result.tiers.get("resolver", resolver_label),
+                "contradiction": result.tiers.get("contradiction", contra_label),
+                "schema": schema_mode,
+            }
+            result.trace = {
+                "extraction": {
+                    "configured": extraction_label,
+                    "used": extraction_out.tier_used,
+                    "model": extraction_out.model,
+                    "chunks": len(chunks),
+                    "escalated": extraction_out.escalated,
+                },
+                **result.trace,
+            }
+            result.source_diff = source_diff
+            return result
+
 
 def _replace_source(kb: KB, source_id: str, version_id: str, new_ids: list[str], when: str) -> SourceDiff:
     rows = kb.db.fetchall(

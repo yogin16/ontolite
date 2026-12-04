@@ -202,6 +202,12 @@ class ArchitectureInvariantTest(unittest.TestCase):
                 kb.contradictions,
                 kb.usage,
                 kb.meta,
+                kb.media,
+                kb.wiki,
+                kb.export,
+                kb.branches,
+                kb.views,
+                kb.actions,
             ]
             missing: list[str] = []
             for obj in surfaces:

@@ -672,6 +672,46 @@ class _SchemaResource:
             llm=llm,
         )
 
+    def propose(
+        self,
+        *,
+        min_nodes: int = 3,
+        min_field_ratio: float = 0.5,
+        enum_max_values: int = 8,
+        infer_enums: bool = True,
+        infer_relations: bool = True,
+        instruction: str | None = None,
+        use_llm: bool = False,
+        llm: Any = None,
+    ) -> SchemaPatchProposal:
+        """Propose a reviewable schema patch (unified verb for `propose_patch`)."""
+        return self.propose_patch(
+            min_nodes=min_nodes,
+            min_field_ratio=min_field_ratio,
+            enum_max_values=enum_max_values,
+            infer_enums=infer_enums,
+            infer_relations=infer_relations,
+            instruction=instruction,
+            use_llm=use_llm,
+            llm=llm,
+        )
+
+    def apply(
+        self,
+        proposal: SchemaPatchProposal,
+        *,
+        dry_run: bool = True,
+        allow_strengthening: bool = False,
+        check_existing_data: bool = True,
+    ) -> dict[str, Any]:
+        """Apply or dry-run preview a `SchemaPatchProposal` (unified verb for `apply_proposal`)."""
+        return self.apply_proposal(
+            proposal,
+            dry_run=dry_run,
+            allow_strengthening=allow_strengthening,
+            check_existing_data=check_existing_data,
+        )
+
     def apply_proposal(
         self,
         proposal: SchemaPatchProposal,
@@ -985,3 +1025,28 @@ class _MetaResource:
             """,
             (self._kb.namespace, key, dumps(value)),
         )
+
+    def delete(self, key: str) -> bool:
+        """Delete namespace metadata at `key`; returns True if a row was removed."""
+        cur = self._kb.db.execute(
+            "DELETE FROM ol_meta WHERE namespace = ? AND key = ?",
+            (self._kb.namespace, key),
+        )
+        return cur.rowcount > 0
+
+    def list(self, *, prefix: str = "") -> dict[str, Any]:
+        """List namespace metadata entries, optionally filtered by key `prefix`."""
+        if prefix:
+            rows = self._kb.db.fetchall(
+                "SELECT key, value FROM ol_meta WHERE namespace = ? AND key LIKE ? ESCAPE '\\' ORDER BY key",
+                (
+                    self._kb.namespace,
+                    prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",
+                ),
+            )
+        else:
+            rows = self._kb.db.fetchall(
+                "SELECT key, value FROM ol_meta WHERE namespace = ? ORDER BY key",
+                (self._kb.namespace,),
+            )
+        return {str(row["key"]): loads(row["value"], None) for row in rows}

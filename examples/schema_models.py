@@ -1,6 +1,6 @@
 """Schema from Python models: all relation cardinalities (`N:1`, `1:N`, `M:N`, `1:1`), typed queries, and SQL views.
 
-Follows `docs/MODELING_GUIDELINES.md`:
+Follows `docs/guides/modeling-schema.md`:
 - Normalize cross-references into typed `@relation` edges rather than scalar strings.
 - Express cardinalities explicitly with `from_max` / `to_max` (or `link(...)` / `list[...]`).
 - Materialize typed read-only SQL views via `kb.schema.create_view(...)` (never overwrite typed

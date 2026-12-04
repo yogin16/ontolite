@@ -9,9 +9,9 @@ from typing import Annotated, Any
 
 import ontolite
 from ontolite import (
+    ActionPreview,
     ConflictError,
     InterfaceType,
-    OpPreview,
     Schema,
     SchemaPatchProposal,
     SecurityContext,
@@ -357,27 +357,28 @@ class ActionPreviewAndPolicyTest(unittest.TestCase):
         def count_controls(kb) -> int:
             return kb.entities.of("Control").count()
 
-        spec = svc.ops.get("upsert_control")
+        spec = svc.actions.get("upsert_control")
         self.assertEqual(spec.reads, ("Control",))
         self.assertEqual(spec.writes, ("Control",))
 
         live_events: list[str] = []
         with svc.open(":memory:") as kb:
             kb.on("*", lambda ev: live_events.append(ev.name))
-            ops = svc.bind(kb)
+            actions = svc.bind(kb)
 
             # Policy denies write without required scope.
             denied_sec = SecurityContext(principal="bob", scopes=("controls:read",))
             with self.assertRaises(ValidationError) as dctx:
-                ops.upsert_control("MFA", status="active", actor="bob", security=denied_sec)
+                actions.upsert_control("MFA", status="active", actor="bob", security=denied_sec)
             self.assertEqual(dctx.exception.code, "forbidden")
-            self.assertEqual(ops.count_controls(), 0)
+            self.assertEqual(actions.count_controls(), 0)
 
             # Preview validates & simulates write, captures events, and rolls back cleanly.
             live_events.clear()
             ok_sec = SecurityContext(principal="ana", scopes=("controls:write",))
-            prev = ops.preview("upsert_control", "MFA", status="active", actor="ana", security=ok_sec)
-            self.assertIsInstance(prev, OpPreview)
+            prev = actions.preview("upsert_control", "MFA", status="active", actor="ana", security=ok_sec)
+            self.assertIsInstance(prev, ActionPreview)
+            self.assertEqual(prev.action, "upsert_control")
             self.assertTrue(prev.ok)
             self.assertEqual(prev.result["status"], "active")
             self.assertTrue(any(ev.name == "entity.created" for ev in prev.events))
@@ -386,13 +387,13 @@ class ActionPreviewAndPolicyTest(unittest.TestCase):
             self.assertEqual(live_events, [])
 
             # Preview catches validator failure cleanly without raising.
-            bad_prev = ops.preview("upsert_control", "MFA", status="bogus", actor="ana", security=ok_sec)
+            bad_prev = actions.preview("upsert_control", "MFA", status="bogus", actor="ana", security=ok_sec)
             self.assertFalse(bad_prev.ok)
             self.assertEqual(bad_prev.error_type, "ValidationError")
             self.assertIn("invalid status", bad_prev.error or "")
 
             # Real commit succeeds with policy & emits live events.
-            res = ops.upsert_control("MFA", status="active", actor="ana", security=ok_sec)
+            res = actions.upsert_control("MFA", status="active", actor="ana", security=ok_sec)
             self.assertEqual(res["status"], "active")
             self.assertEqual(kb.entities.of("Control").count(), 1)
             self.assertIn("entity.created", live_events)

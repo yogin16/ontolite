@@ -89,16 +89,16 @@ class AgentBatteriesTest(unittest.TestCase):
             # Agent toolset exposes focused 10-tool subset
             agent_specs = tool_specs(toolset="agent")
             self.assertEqual({s["name"] for s in agent_specs}, set(AGENT_TOOLS))
-            self.assertEqual(len(agent_specs), 10)
+            self.assertEqual(len(agent_specs), len(AGENT_TOOLS))
 
             # OpenAI and Anthropic zero-dep exporters
             oai = default_registry.to_openai_tools(toolset="agent", no_certify=True, no_delete=True)
-            self.assertEqual(len(oai), 10)
+            self.assertEqual(len(oai), len(AGENT_TOOLS))
             self.assertEqual(oai[0]["type"], "function")
             self.assertIn("parameters", oai[0]["function"])
 
             anth = default_registry.to_anthropic_tools(toolset="agent", no_certify=True, no_delete=True)
-            self.assertEqual(len(anth), 10)
+            self.assertEqual(len(anth), len(AGENT_TOOLS))
             self.assertIn("input_schema", anth[0])
 
             # Remember all 5 kinds with --actor provenance stamping
@@ -215,15 +215,25 @@ class AgentBatteriesTest(unittest.TestCase):
             uris = {r["uri"] for r in res_list["result"]["resources"]}
             self.assertEqual(
                 uris,
-                {"ontolite://schema", "ontolite://preferences", "ontolite://decisions", "ontolite://conflicts"},
+                {
+                    "ontolite://index",
+                    "ontolite://schema",
+                    "ontolite://preferences",
+                    "ontolite://decisions",
+                    "ontolite://conflicts",
+                },
             )
             for uri in sorted(uris):
                 read_resp = _dispatch(kb, {"jsonrpc": "2.0", "id": 3, "method": "resources/read", "params": {"uri": uri}})
                 contents = read_resp["result"]["contents"]
                 self.assertEqual(len(contents), 1)
                 self.assertEqual(contents[0]["uri"], uri)
-                parsed = json.loads(contents[0]["text"])
-                self.assertIsNotNone(parsed)
+                if contents[0]["mimeType"] == "application/json":
+                    parsed = json.loads(contents[0]["text"])
+                    self.assertIsNotNone(parsed)
+                else:
+                    self.assertEqual(contents[0]["mimeType"], "text/markdown")
+                    self.assertIn("# Knowledge Map", contents[0]["text"])
 
     def test_mcp_stdio_mirrors_ndjson_and_content_length_framing(self):
         with ontolite.open(":memory:") as kb:

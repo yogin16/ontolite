@@ -14,7 +14,9 @@ from .._primitives import new_id as _new
 from .._primitives import parse_source_times as _source_times
 from .._primitives import parse_time as _time
 from ..db import chunked
+from ..dsl import FilterExpr, OrderSpec, expr_to_where_dict, merge_where_specs
 from ..filters import check_where, compile_where
+from ..views import HopSpec, hydrate_hops_batch
 from ..models import (
     Candidate,
     ConflictError,
@@ -197,8 +199,8 @@ def _pack_entity_filters(
     }
 
 
-class _EntitySet:
-    """Lazy, composable, backend-agnostic ObjectSet over an entity type or ontology interface."""
+class EntitySet:
+    """Lazy, composable, backend-agnostic EntitySet over an entity type or ontology interface."""
 
     def __init__(
         self,
@@ -211,6 +213,10 @@ class _EntitySet:
         filters: dict[str, Any] | None = None,
         spec: dict[str, Any] | None = None,
         id_resolver: Callable[[], set[str]] | None = None,
+        derived: tuple[tuple[str, str, str, str, Any, Any], ...] = (),
+        includes: tuple[tuple[str, HopSpec, Any, Any], ...] = (),
+        as_of: Any = None,
+        known_at: Any = None,
     ):
         self._kb = kb
         self._interface: str | None = None
@@ -252,6 +258,10 @@ class _EntitySet:
         self._filters: dict[str, Any] = dict(filters or {})
         self._spec: dict[str, Any] = spec if spec is not None else default_spec
         self._id_resolver = id_resolver
+        self._derived: tuple[tuple[str, str, str, str, Any, Any], ...] = tuple(derived)
+        self._includes: tuple[tuple[str, HopSpec, Any, Any], ...] = tuple(includes)
+        self._as_of = as_of
+        self._known_at = known_at
 
     def _clone(
         self,
@@ -263,8 +273,12 @@ class _EntitySet:
         filters: dict[str, Any] | None = None,
         spec: dict[str, Any] | None = None,
         id_resolver: Callable[[], set[str]] | None = _UNSET,
-    ) -> _EntitySet:
-        return _EntitySet(
+        derived: tuple[tuple[str, str, str, str, Any, Any], ...] | None = None,
+        includes: tuple[tuple[str, HopSpec, Any, Any], ...] | None = None,
+        as_of: Any = _UNSET,
+        known_at: Any = _UNSET,
+    ) -> EntitySet:
+        return EntitySet(
             self._kb,
             self.type if type_name is _UNSET else type_name,
             include_subtypes=self.include_subtypes if include_subtypes is None else include_subtypes,
@@ -273,26 +287,192 @@ class _EntitySet:
             filters=self._filters if filters is None else filters,
             spec=self._spec if spec is None else spec,
             id_resolver=self._id_resolver if id_resolver is _UNSET else id_resolver,
+            derived=self._derived if derived is None else derived,
+            includes=self._includes if includes is None else includes,
+            as_of=self._as_of if as_of is _UNSET else as_of,
+            known_at=self._known_at if known_at is _UNSET else known_at,
         )
+
+    def rollup(
+        self,
+        alias: str,
+        relation_type: str,
+        *,
+        direction: str = "out",
+        agg: str = "count",
+        as_of: Any = None,
+        known_at: Any = None,
+    ) -> EntitySet:
+        """Attach a read-only batched link rollup (`count`, `names`, or `ids`) as `entity.props[alias]`."""
+        validate_ident(alias, what="derived alias")
+        if direction not in {"out", "in", "both"}:
+            raise ValidationError(
+                f"invalid direction {direction!r}; expected 'out', 'in', or 'both'",
+                code="invalid_argument",
+                field="direction",
+            )
+        if agg not in {"count", "names", "ids"}:
+            raise ValidationError(
+                f"invalid agg {agg!r}; expected 'count', 'names', or 'ids'",
+                code="invalid_argument",
+                field="agg",
+            )
+        rel_type = normalize_rel_type(relation_type)
+        eff_as_of = as_of if as_of is not None else self._as_of
+        eff_known = known_at if known_at is not None else self._known_at
+        entry = (alias, rel_type, direction, agg, eff_as_of, eff_known)
+        new_derived = (*self._derived, entry)
+        return self._clone(
+            derived=new_derived,
+            spec={
+                "op": "derived",
+                "source": self._spec,
+                "alias": alias,
+                "relation": rel_type,
+                "direction": direction,
+                "agg": agg,
+            },
+        )
+
+    with_derived = rollup
+
+    def include(
+        self,
+        alias: str,
+        relation_type: str,
+        *,
+        direction: str = "out",
+        target_type: Any = None,
+        many: bool = True,
+        include_edge_props: bool = False,
+        as_of: Any = None,
+        known_at: Any = None,
+    ) -> EntitySet:
+        """Eagerly batch-hydrate related entities onto `entity.props[alias]` (read-only, zero N+1)."""
+        validate_ident(alias, what="include alias")
+        if direction not in {"out", "in", "both"}:
+            raise ValidationError(
+                f"invalid direction {direction!r}; expected 'out', 'in', or 'both'",
+                code="invalid_argument",
+                field="direction",
+            )
+        rel_type = normalize_rel_type(relation_type)
+        t_name: str | None = None
+        if target_type is not None:
+            t_name = target_type if isinstance(target_type, str) else type_name(target_type)
+        eff_as_of = as_of if as_of is not None else self._as_of
+        eff_known = known_at if known_at is not None else self._known_at
+        spec = HopSpec(
+            relation_type=rel_type,
+            direction=direction,
+            target_type=t_name,
+            many=bool(many),
+            include_edge_props=bool(include_edge_props),
+        )
+        return self._clone(
+            includes=(*self._includes, (alias, spec, eff_as_of, eff_known)),
+            spec={
+                "op": "include",
+                "source": self._spec,
+                "alias": alias,
+                "relation": rel_type,
+                "direction": direction,
+                "target_type": t_name,
+                "many": bool(many),
+                "include_edge_props": bool(include_edge_props),
+            },
+        )
+
+    def _apply_derived(self, items: list[Entity]) -> None:
+        if not items:
+            return
+        if self._derived:
+            ids = [e.id for e in items]
+            kb = self._kb
+            grouped: dict[tuple[str, str, Any, Any], list[tuple[str, str]]] = {}
+            for alias, rel_type, direction, agg, as_of_v, known_v in self._derived:
+                grouped.setdefault((rel_type, direction, as_of_v, known_v), []).append((alias, agg))
+            for (rel_type, direction, as_of_v, known_v), specs in grouped.items():
+                as_of_n = _time(as_of_v, "as_of") if as_of_v is not None else None
+                known_n = _time(known_v, "known_at") if known_v is not None else None
+                cur_only = as_of_n is None and known_n is None
+                cur_sql = "AND r.is_current = 1" if cur_only else ""
+                need_names = any(agg == "names" for _, agg in specs)
+                neighbors: dict[str, list[tuple[str, str]]] = {eid: [] for eid in ids}
+                for batch in chunked(ids):
+                    marks = ", ".join("?" for _ in batch)
+                    if direction in {"out", "both"}:
+                        rows = kb.db.fetchall(
+                            f"""
+                            SELECT r.from_id AS src_id, r.to_id AS dst_id, COALESCE(e.name, r.to_id) AS dst_name,
+                                   r.event_time, r.invalidated_at, r.created_at, r.invalidated_known_at
+                            FROM ol_relation r
+                            LEFT JOIN ol_entity e ON e.namespace = r.namespace AND e.id = r.to_id
+                            WHERE r.namespace = ? {cur_sql} AND r.type = ? AND r.from_id IN ({marks})
+                            ORDER BY dst_name, r.to_id
+                            """,
+                            [kb.namespace, rel_type, *batch],
+                        )
+                        for row in rows:
+                            if not cur_only and not _visible(row, as_of_n, known_n):
+                                continue
+                            neighbors[row["src_id"]].append((row["dst_id"], row["dst_name"]))
+                    if direction in {"in", "both"}:
+                        rows = kb.db.fetchall(
+                            f"""
+                            SELECT r.to_id AS src_id, r.from_id AS dst_id, COALESCE(e.name, r.from_id) AS dst_name,
+                                   r.event_time, r.invalidated_at, r.created_at, r.invalidated_known_at
+                            FROM ol_relation r
+                            LEFT JOIN ol_entity e ON e.namespace = r.namespace AND e.id = r.from_id
+                            WHERE r.namespace = ? {cur_sql} AND r.type = ? AND r.to_id IN ({marks})
+                            ORDER BY dst_name, r.from_id
+                            """,
+                            [kb.namespace, rel_type, *batch],
+                        )
+                        for row in rows:
+                            if not cur_only and not _visible(row, as_of_n, known_n):
+                                continue
+                            neighbors[row["src_id"]].append((row["dst_id"], row["dst_name"]))
+                for ent in items:
+                    pairs = neighbors.get(ent.id, [])
+                    seen: set[str] = set()
+                    uniq: list[tuple[str, str]] = []
+                    for dst_id, dst_name in pairs:
+                        if dst_id not in seen:
+                            seen.add(dst_id)
+                            uniq.append((dst_id, dst_name))
+                    for alias, agg in specs:
+                        if agg == "count":
+                            ent.props[alias] = len(uniq)
+                        elif agg == "ids":
+                            ent.props[alias] = [dst_id for dst_id, _ in uniq]
+                        elif agg == "names" and need_names:
+                            ent.props[alias] = [dst_name for _, dst_name in uniq]
+        if self._includes:
+            by_clock: dict[tuple[Any, Any], list[tuple[str, HopSpec, bool]]] = {}
+            for alias, hspec, as_of_v, known_v in self._includes:
+                by_clock.setdefault((as_of_v, known_v), []).append((alias, hspec, bool(hspec.many)))
+            for (as_of_v, known_v), hop_list in by_clock.items():
+                hydrated = hydrate_hops_batch(self._kb, items, hop_list, as_of=as_of_v, known_at=known_v)
+                for ent in items:
+                    ent.props.update(hydrated.get(ent.id, {}))
 
     def to_spec(self) -> dict[str, Any]:
         """Return a backend-agnostic JSON-serializable query AST describing this ObjectSet."""
         return dict(self._spec)
 
-    def where(self, conditions: dict[str, Any] | None = None, **kwargs: Any) -> _EntitySet:
-        """Return a narrowed ObjectSet combining property filters with logical AND."""
-        incoming: dict[str, Any] = dict(conditions or {})
-        incoming.update(kwargs)
+    def where(self, conditions: dict[str, Any] | FilterExpr | None = None, **kwargs: Any) -> EntitySet:
+        """Return a narrowed EntitySet combining dict filters, `refs(Model)` expressions, or kwargs with AND."""
+        incoming_expr = expr_to_where_dict(conditions)
+        if kwargs:
+            incoming = merge_where_specs(incoming_expr, dict(kwargs))
+        else:
+            incoming = dict(incoming_expr or {})
         if not incoming:
             return self
         if self.prop_types:
             check_where(incoming, self.prop_types)
-        merged_where = dict(self._filters.get("where") or {})
-        for k, v in incoming.items():
-            if k in merged_where and isinstance(merged_where[k], dict) and isinstance(v, dict):
-                merged_where[k] = {**merged_where[k], **v}
-            else:
-                merged_where[k] = v
+        merged_where = merge_where_specs(self._filters.get("where"), incoming)
         new_filters = dict(self._filters)
         new_filters["where"] = merged_where
         return self._clone(
@@ -333,13 +513,14 @@ class _EntitySet:
             spec={"op": "filter", "source": self._spec, "external_id": [ident, str(value)]},
         )
 
-    def order_by(self, expr: str) -> _EntitySet:
-        """Return an ObjectSet with default sort expression `expr` (e.g. `'-updated_at'`, `'tier'`)."""
+    def order_by(self, expr: str | OrderSpec) -> EntitySet:
+        """Return an EntitySet with default sort expression `expr` (string or `FieldRef.asc()`/`.desc()`)."""
+        order_str = expr.to_order_str() if isinstance(expr, OrderSpec) else str(expr)
         new_filters = dict(self._filters)
-        new_filters["order"] = expr
+        new_filters["order"] = order_str
         return self._clone(
             filters=new_filters,
-            spec={"op": "order", "source": self._spec, "order": expr},
+            spec={"op": "order", "source": self._spec, "order": order_str},
         )
 
     def limit(self, n: int) -> _EntitySet:
@@ -383,13 +564,15 @@ class _EntitySet:
                 )
         parent_set = self
         kb = self._kb
+        eff_as_of = as_of if as_of is not None else self._as_of
+        eff_known = known_at if known_at is not None else self._known_at
 
         def _resolve_pivot() -> set[str]:
             src_ids = parent_set.ids()
             if not src_ids:
                 return set()
-            as_of_n = _time(as_of, "as_of") if as_of is not None else None
-            known_n = _time(known_at, "known_at") if known_at is not None else None
+            as_of_n = _time(eff_as_of, "as_of") if eff_as_of is not None else None
+            known_n = _time(eff_known, "known_at") if eff_known is not None else None
             found: set[str] = set()
             if as_of_n is None and known_n is None:
                 for batch in chunked(src_ids):
@@ -447,16 +630,18 @@ class _EntitySet:
         }
         if resolved_target is not None:
             pivot_spec["target_type"] = resolved_target
-        if as_of is not None:
-            pivot_spec["as_of"] = str(as_of)
-        if known_at is not None:
-            pivot_spec["known_at"] = str(known_at)
-        return _EntitySet(
+        if eff_as_of is not None:
+            pivot_spec["as_of"] = str(eff_as_of)
+        if eff_known is not None:
+            pivot_spec["known_at"] = str(eff_known)
+        return EntitySet(
             self._kb,
             resolved_target,
             filters={},
             spec=pivot_spec,
             id_resolver=_resolve_pivot,
+            as_of=eff_as_of,
+            known_at=eff_known,
         )
 
     def _combine(self, other: _EntitySet, op: str) -> _EntitySet:
@@ -511,10 +696,10 @@ class _EntitySet:
 
     def _merge_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         merged = dict(kwargs)
-        base_where = dict(self._filters.get("where") or {})
-        if kwargs.get("where"):
-            base_where.update(kwargs["where"])
-        merged["where"] = base_where or None
+        base_where = self._filters.get("where")
+        extra_where = expr_to_where_dict(kwargs.get("where")) if kwargs.get("where") is not None else None
+        combined_where = merge_where_specs(base_where, extra_where)
+        merged["where"] = combined_where or None
         for key in ("domain", "linked_to", "external_id", "order"):
             if merged.get(key) is None and self._filters.get(key) is not None:
                 merged[key] = self._filters[key]
@@ -580,7 +765,7 @@ class _EntitySet:
     ) -> Page:
         """Return a cursor-paginated `Page` of entities matching this ObjectSet."""
         eff_limit = limit if limit is not None else int(self._filters.get("limit") or 50)
-        return self._call(
+        page = self._call(
             _pack_entity_filters(
                 domain=domain,
                 where=where,
@@ -601,6 +786,16 @@ class _EntitySet:
             ),
             "page",
         )
+        if (self._as_of is not None or self._known_at is not None) and page.items:
+            hist_items: list[Entity] = []
+            for ent in page.items:
+                h = self._kb.entities.get(ent.id, as_of=self._as_of, known_at=self._known_at)
+                if h is not None:
+                    hist_items.append(h)
+            page = Page(items=hist_items, next_cursor=page.next_cursor)
+        if (self._derived or self._includes) and page.items:
+            self._apply_derived(page.items)
+        return page
 
     def iterate(
         self,
@@ -762,6 +957,25 @@ class _EntitySet:
             include_archived=include_archived,
         )
 
+    def count_by(self, field: str) -> dict[Any, int]:
+        """Count matching entities grouped by property `field` (or built-in `type` / `domain`)."""
+        rows = self.group_by(field, agg={"count": "*"})
+        return {row[field]: int(row["count"]) for row in rows}
+
+    def group_by(
+        self,
+        field: str,
+        *,
+        agg: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Group matching entities by `field` and compute aggregations (`*` count, `sum`, `avg`, `min`, `max`)."""
+        ident = validate_ident(str(field), what="group_by field")
+        agg_map = dict(agg or {"count": "*"})
+        return self._call(
+            {"_group_by_field": ident, "_group_by_agg": agg_map},
+            "group_by",
+        )
+
     def candidates(
         self,
         surface: str,
@@ -783,6 +997,9 @@ class _EntitySet:
             exclude_rejected_for=exclude_rejected_for,
             limit=limit,
         )
+
+
+_EntitySet = EntitySet
 
 
 def _normalize_fields(fields: str | list[str] | tuple[str, ...]) -> list[str]:
@@ -922,7 +1139,10 @@ class _EntityResource:
                 code="invalid_argument",
                 field="name",
             )
-        cached = self._saved_objects.get(obj)
+        try:
+            cached = self._saved_objects.get(obj)
+        except TypeError:
+            cached = None
         if cached is not None:
             return cached
         seen = {} if _seen is None else _seen
@@ -998,6 +1218,10 @@ class _EntityResource:
             raise NotFoundError(f"{eid} was not found", code="not_found", field="id")
         current_row = kb._entity_row(eid)
         return [bind_entity(entity_from_revision_row(row, current_row=current_row), kb) for row in rows]
+
+    def history(self, entity_id_: str) -> list[Entity]:
+        """Return all stored bi-temporal revisions of an entity, newest first (matches `relations.history`)."""
+        return self.versions(entity_id_)
 
     def pin(self, entity_id_: str, fields: str | list[str], *, by: str) -> Entity:
         """Pin one or more property fields on an entity so automatic writes cannot overwrite them."""
@@ -1488,13 +1712,26 @@ class _EntityResource:
             field=field,
         )
 
-    def of(self, type_name: str, *, include_subtypes: bool = False) -> _EntitySet:
-        """Return a composable ObjectSet scoped to a type name or `@entity` class."""
-        return _EntitySet(self._kb, type_name, include_subtypes=include_subtypes)
+    def of(
+        self,
+        type_name: Any,
+        *,
+        include_subtypes: bool = False,
+        as_of: Any = None,
+        known_at: Any = None,
+    ) -> EntitySet:
+        """Return a composable `EntitySet` scoped to a type name or `@entity` class."""
+        return EntitySet(self._kb, type_name, include_subtypes=include_subtypes, as_of=as_of, known_at=known_at)
 
-    def implementing(self, interface_name: str) -> _EntitySet:
-        """Return a polymorphic composable ObjectSet spanning all entity types implementing `interface_name`."""
-        return _EntitySet(self._kb, interface_name=interface_name)
+    def implementing(
+        self,
+        interface_name: Any,
+        *,
+        as_of: Any = None,
+        known_at: Any = None,
+    ) -> EntitySet:
+        """Return a polymorphic composable `EntitySet` spanning all entity types implementing `interface_name`."""
+        return EntitySet(self._kb, interface_name=interface_name, as_of=as_of, known_at=known_at)
 
     def candidates(
         self,
@@ -1605,6 +1842,8 @@ class _EntityResource:
                     return 0
                 if mode == "aggregate":
                     return 0 if (op or "").lower() == "count" else None
+                if mode == "group_by":
+                    return []
                 return Page(items=[], next_cursor=None)
             type_names = list(dict.fromkeys(raw_types))
             marks = ", ".join("?" for _ in type_names)
@@ -1630,6 +1869,8 @@ class _EntityResource:
                     return 0
                 if mode == "aggregate":
                     return 0 if (op or "").lower() == "count" else None
+                if mode == "group_by":
+                    return []
                 return Page(items=[], next_cursor=None)
             or_parts: list[str] = []
             for batch in chunked(id_list):
@@ -1702,6 +1943,61 @@ class _EntityResource:
             if (op or "").lower() == "count":
                 return int(value or 0)
             return value
+        if mode == "group_by":
+            grp_field = validate_ident(str(kwargs["_group_by_field"]), what="group_by field")
+            grp_expr = grp_field if grp_field in {"type", "domain"} else f"json_extract(props, '$.{grp_field}')"
+            agg_map = dict(kwargs.get("_group_by_agg") or {"count": "*"})
+            select_parts = [f"{grp_expr} AS __grp_key"]
+            out_aliases: list[tuple[str, str]] = []
+            for idx, (alias, spec_val) in enumerate(agg_map.items()):
+                clean_alias = validate_ident(str(alias), what="agg alias")
+                col_alias = f"__agg_{idx}"
+                if spec_val == "*" or spec_val == "count":
+                    select_parts.append(f"COUNT(*) AS {col_alias}")
+                    out_aliases.append((clean_alias, "count"))
+                elif isinstance(spec_val, (tuple, list)) and len(spec_val) == 2:
+                    agg_op = str(spec_val[0]).lower()
+                    agg_field = validate_ident(str(spec_val[1]), what="agg field")
+                    if agg_op not in {"sum", "avg", "min", "max", "count"}:
+                        raise ValidationError(
+                            f"unsupported group_by agg op {agg_op!r}",
+                            code="invalid_argument",
+                            field="agg",
+                        )
+                    target_expr = f"json_extract(props, '$.{agg_field}')"
+                    if agg_op in {"sum", "avg"}:
+                        select_parts.append(f"{agg_op.upper()}(CAST({target_expr} AS REAL)) AS {col_alias}")
+                    elif agg_op == "count":
+                        select_parts.append(f"COUNT({target_expr}) AS {col_alias}")
+                    else:
+                        kind = (declared or {}).get(agg_field)
+                        if kind == "string":
+                            select_parts.append(f"{agg_op.upper()}({target_expr}) AS {col_alias}")
+                        else:
+                            select_parts.append(f"{agg_op.upper()}(CAST({target_expr} AS REAL)) AS {col_alias}")
+                    out_aliases.append((clean_alias, agg_op))
+                else:
+                    raise ValidationError(
+                        f"group_by agg for {clean_alias!r} must be '*' or (op, field)",
+                        code="invalid_argument",
+                        field="agg",
+                    )
+            rows = kb.db.fetchall(
+                f"SELECT {', '.join(select_parts)} FROM ol_entity WHERE {where} GROUP BY {grp_expr} ORDER BY __grp_key ASC",
+                params,
+            )
+            grouped_out: list[dict[str, Any]] = []
+            for row in rows:
+                item: dict[str, Any] = {grp_field: row["__grp_key"]}
+                for idx, (clean_alias, agg_op) in enumerate(out_aliases):
+                    val = row[f"__agg_{idx}"]
+                    if agg_op == "count":
+                        val = int(val or 0)
+                    elif agg_op == "sum" and isinstance(val, float) and val.is_integer():
+                        val = int(val)
+                    item[clean_alias] = val
+                grouped_out.append(item)
+            return grouped_out
         spec = _parse_order(kwargs.get("order"), type_names, kb.catalog)
         if spec["key"] not in _COLUMN_ORDERS:
             clauses.append(f"{spec['expr']} IS NOT NULL")

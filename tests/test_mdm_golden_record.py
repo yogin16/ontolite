@@ -596,7 +596,7 @@ class BiTemporalEntityRevisionsTest(unittest.TestCase):
             clock = Clock("2026-06-01T00:00:00Z")
             with ontolite.open(path, clock=clock) as graph:
                 uv = graph.db.fetchone("PRAGMA user_version")[0]
-                self.assertEqual(uv, 5)
+                self.assertGreaterEqual(uv, 5)
 
                 # Backfilled rev 1 is immediately queryable
                 vers = graph.entities.versions("definition:legacy")

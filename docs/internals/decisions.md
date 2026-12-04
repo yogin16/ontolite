@@ -1,4 +1,10 @@
+[`Docs`](../README.md) / Internals / **Architecture Decision Records**
+
 # Architecture Decision Records (ADRs)
+
+Key architectural decisions governing OntoLite's zero-dependency SQLite core, bi-temporal guarantees, human locks, and portability boundaries.
+
+---
 
 ## ADR-001: Pure SQLite Core Over Dedicated Graph + Vector Infrastructure
 - **Status:** Accepted
@@ -50,7 +56,7 @@
 - **Context:** Domain services repeatedly hand-wrote `kb.batch()` wrappers, `ol_audit` logging, idempotency guards, MCP `ToolRegistry` wiring, and `kb.meta` watermark maintenance loops — while ADR-004 forbids spawning background scheduler threads.
 - **Decision:** Add composable, decorator-first contracts:
   - `src/ontolite/events.py` (`EventBus`, `kb.on(...)`) wired to `Database.transaction()` commit/rollback hooks so events fire strictly post-commit and drop cleanly on rollback.
-  - `src/ontolite/ops.py` (`Ops`, `@ops.write`, `@ops.read`) providing atomic batching, audit entries, idempotency keys, lifecycle hooks, Pydantic input validation, and `read_only=True` MCP export.
+  - `src/ontolite/actions.py` (`Actions`, `@actions.write`, `@actions.read`) providing atomic batching, audit entries, idempotency keys, lifecycle hooks, Pydantic input validation, and `read_only=True` MCP export.
   - `src/ontolite/maintenance.py` (`Maintenance`, `@maint.every`, `@maint.cron`, `@maint.on`) providing passive, watermark-tracked interval and 5-field UTC cron schedules triggered by external orchestrators (cron, Temporal, K8s CronJob).
   - `src/ontolite/service.py` (`Service`) unifying schema, views, events, ops, maintenance, and MCP tools behind `with svc.open(path) as kb:`.
 - **Consequences:** Zero background threads, full transactional fidelity on hooks/events, and dramatic boilerplate reduction across domain ledgers.
@@ -63,8 +69,30 @@
   2. **Structural `@interface` / `implements` (`schema.py`, `resources/admin.py`):** Shared traits with `extends` inheritance, polymorphic relation endpoints, inherited expression indexes, and `kb.entities.implementing(interface)` queries — stored in `ol_meta` with zero destructive DDL.
   3. **Composable Lazy `ObjectSet` (`resources/entities.py`):** Immutable chaining on `_EntitySet` (`.where()`, `.domain()`, `.pivot(..., as_of=, known_at=)`, `.union()`, `.intersect()`, `.subtract()`, `.to_spec()`) compiling queries from a backend-agnostic AST.
   4. **Optimistic Concurrency Control (`expected_revision`):** Optional `expected_revision` on `kb.entities.update()` and `kb.relations.update()`, raising `ConflictError(code="revision_conflict")` on stale writes.
-  5. **Action Preview & Access Policy (`ops.py`, `protocols.py`):** `OpSpec.reads`/`writes`, `validator`, `SecurityContext`/`AccessPolicy`, and `ops.preview()` executing write actions inside a rolled-back transaction to return `OpPreview(ok, result, events, error)` with zero committed side-effects.
+  5. **Action Preview & Access Policy (`actions.py`, `protocols.py`):** `ActionSpec.reads`/`writes`, `validator`, `SecurityContext`/`AccessPolicy`, and `actions.preview()` executing write actions inside a rolled-back transaction to return `ActionPreview(ok, result, events, error)` with zero committed side-effects.
   6. **Canonical Logical Snapshot (`kb.export_snapshot()` / `kb.import_snapshot()`):** Versioned (`format_version: 1`) backend-independent JSON interchange preserving schema, interfaces, bi-temporal entity/relation revisions, pins, certifications, survivorship provenance, and `NonDuplicate` pairs.
 - **Consequences:** Tier 0 remains 100% pure-stdlib SQLite with zero extra runtime overhead, while future Postgres, DuckDB, or distributed graph/lakehouse backends can drop in behind `Store` and `import_snapshot()` without breaking user-facing ontology, `ObjectSet`, `Service`, or MCP interfaces.
 
+## ADR-010: Zero-Dependency Local Web Console & Offline Visual Exporters (`console.py`, `viz.py`)
+- **Status:** Accepted
+- **Context:** Developers, analysts, and reviewers inspecting an embedded SQLite knowledge graph need immediate visual clarity (ontology schema, instance neighborhoods, temporal chronologies, flagged conflicts, and read-only SQL) without installing Node.js, running a Vite build, or standing up Neo4j Browser.
+- **Decision:** Build `src/ontolite/console.py` + `src/ontolite/console_ui.html` (`ontolite console <db>`) on Python stdlib `http.server` and a single zero-CDN offline HTML file, backed by a zero-internal-import `src/ontolite/viz.py` providing standalone interactive SVG/HTML snapshots (`export_graph_html`), Jupyter `_repr_html_()` on `Neighborhood`/`Retrieval`, and pure-stdlib **Mermaid** (`render_mermaid`) and **Graphviz DOT** (`render_dot`) exporters.
+- **Consequences:** Zero build pipeline, zero third-party runtime dependencies, strict `--read-only` guardrail support, and instant local inspection of any `.db` file.
 
+## ADR-011: Strictly One-Way Markdown / Obsidian Export (`export_md.py`)
+- **Status:** Accepted
+- **Context:** Filesystem-native Markdown vaults (Obsidian, Karpathy-style LLM wikis) are popular for human reading and browsing, but two-way Markdown ↔ SQLite sync introduces fragile frontmatter parsers, broken rename tracking, split-brain conflicts, and loss of bi-temporal `known_at` / `certified_by` invariants.
+- **Decision:** Keep SQLite as the sole ACID source of truth and provide a strictly one-way projection via `kb.export_markdown(dest_dir, body_prop=..., types=..., clean=True)` / `ontolite <db> export-wiki <dir>`. Exported files carry a `<!-- generated-by: ontolite -->` marker so `clean=True` safely prunes deleted entities without ever touching human-authored notes in the same directory.
+- **Consequences:** Humans and Obsidian get rich wikilinked entity dossiers, `index.md`, `chronology.md`, and `log.md`, while OntoLite retains full ACID bi-temporal and human-lock guarantees with zero sync bugs.
+
+## ADR-012: Ephemeral What-If Scenarios & Revision-Manifest Staging Branches (`branching.py`)
+- **Status:** Accepted
+- **Context:** Teams running bulk ingestion, AI agent batches, or counterfactual what-if analyses want isolated sandboxes before modifying the main ledger — without turning an embedded SQLite library into a complex distributed Git-DAG rebase engine.
+- **Decision:** Provide two lightweight, SQLite-native primitives powered by `kb.backup()`:
+  1. `with kb.scenario(name) as sim:` creates an ephemeral temporary SQLite clone that deletes itself on exit.
+  2. `kb.branch(name, path=...)` → `kb.diff_branch(branch)` → `kb.promote(branch, on_conflict="raise"|"respect_locks"|"prefer_main", dry_run=...)` stores a fork revision manifest (`ol_meta`) so diffs are immune to clock granularity, detects `pinned_field`, `certified_relation`, and `concurrent_entity_edit` conflicts, applies promoted deltas atomically inside `kb.batch()`, logs a `promote` audit entry, and writes a `promoted:<name>` checkpoint.
+- **Consequences:** Safe human-in-the-loop staging and counterfactual simulation in pure stdlib Python while preserving hard `pinned_by` and `certified_by` locks and avoiding long-lived multi-branch DAG complexity.
+
+---
+
+[← Architecture](architecture.md) · [Next: Ecosystem Research →](research.md)

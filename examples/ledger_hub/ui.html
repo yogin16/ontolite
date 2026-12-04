@@ -1,0 +1,1432 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>LedgerHub · OntoLite</title>
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --bg-subtle: #eff2f5;
+    --surface: #ffffff;
+    --surface-hover: #f8fafc;
+    --border: #d0d7de;
+    --border-muted: #e5e9ef;
+    --ink: #1f2328;
+    --ink-soft: #424a53;
+    --muted: #656d76;
+    --nav-bg: #0d1117;
+    --nav-border: #21262d;
+    --nav-ink: #f0f6fc;
+    --accent: #0969da;
+    --accent-soft: #ddf4ff;
+    --green: #1a7f37;
+    --green-btn: #1f883d;
+    --green-btn-hover: #1a7f37;
+    --green-bg: #dafbe1;
+    --green-border: #aceebb;
+    --red: #cf222e;
+    --red-bg: #ffebe9;
+    --red-border: #ffcecb;
+    --amber: #9a6700;
+    --amber-bg: #fff8c5;
+    --amber-border: #fae17d;
+    --purple: #8250df;
+    --purple-bg: #fbefff;
+    --purple-border: #d8b9ff;
+    --pink: #bf3989;
+    --shadow-sm: 0 1px 2px rgba(31, 35, 40, 0.05);
+    --shadow-md: 0 6px 20px rgba(31, 35, 40, 0.08);
+    --shadow-lg: 0 16px 40px rgba(13, 17, 23, 0.18);
+    --radius: 10px;
+    --radius-sm: 6px;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  }
+  [data-theme="dark"] {
+    --bg: #0d1117;
+    --bg-subtle: #161b22;
+    --surface: #161b22;
+    --surface-hover: #1c222b;
+    --border: #30363d;
+    --border-muted: #21262d;
+    --ink: #e6edf3;
+    --ink-soft: #c9d1d9;
+    --muted: #8b949e;
+    --nav-bg: #010409;
+    --nav-border: #21262d;
+    --nav-ink: #f0f6fc;
+    --accent: #58a6ff;
+    --accent-soft: rgba(56, 139, 253, 0.15);
+    --green: #3fb950;
+    --green-btn: #238636;
+    --green-btn-hover: #2ea043;
+    --green-bg: rgba(46, 160, 67, 0.16);
+    --green-border: rgba(63, 185, 80, 0.4);
+    --red: #f85149;
+    --red-bg: rgba(248, 81, 73, 0.15);
+    --red-border: rgba(248, 81, 73, 0.4);
+    --amber: #d29922;
+    --amber-bg: rgba(210, 153, 34, 0.15);
+    --amber-border: rgba(210, 153, 34, 0.4);
+    --purple: #a371f7;
+    --purple-bg: rgba(163, 113, 247, 0.16);
+    --purple-border: rgba(163, 113, 247, 0.4);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; font-family: var(--sans); background: var(--bg); color: var(--ink);
+    font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { font-family: var(--mono); font-size: 12px; background: var(--bg-subtle); padding: 1px 5px; border-radius: 5px; }
+  pre {
+    margin: 0; font-family: var(--mono); font-size: 12px; background: var(--bg);
+    border: 1px solid var(--border-muted); border-radius: 8px; padding: 12px; overflow-x: auto; white-space: pre-wrap;
+  }
+  svg.ic { width: 15px; height: 15px; vertical-align: -2.5px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  svg.ic-sm { width: 13px; height: 13px; vertical-align: -2px; }
+  svg.ic-lg { width: 18px; height: 18px; }
+
+  /* Top Global Header */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: var(--nav-bg); border-bottom: 1px solid var(--nav-border);
+    color: var(--nav-ink); padding: 10px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  }
+  .topbar-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand {
+    display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px;
+    cursor: pointer; letter-spacing: -0.01em; color: #fff; user-select: none;
+  }
+  .brand-logo {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: linear-gradient(135deg, #2ea043 0%, #2f81f7 55%, #a371f7 100%);
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 10px rgba(47, 129, 247, 0.35);
+  }
+  .brand-logo svg { width: 18px; height: 18px; stroke: #fff; fill: none; stroke-width: 2.1; }
+  .crumb { display: inline-flex; align-items: center; gap: 6px; color: #8b949e; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumb strong { color: #f0f6fc; font-weight: 600; }
+  .topbar-right { display: flex; align-items: center; gap: 8px; }
+  .cmd-btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: rgba(255, 255, 255, 0.06); border: 1px solid #30363d; color: #c9d1d9;
+    padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .cmd-btn:hover { background: rgba(255, 255, 255, 0.11); border-color: #6e7681; }
+  .kbd { background: rgba(255,255,255,0.08); border: 1px solid #30363d; border-radius: 4px; padding: 0 5px; font-family: var(--mono); font-size: 10px; color: #8b949e; }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 7px; border: 1px solid #30363d;
+    background: rgba(255,255,255,0.05); color: #c9d1d9; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  .actor-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #161b22; border: 1px solid #30363d; color: #e6edf3;
+    padding: 3px 10px 3px 4px; border-radius: 999px; font-size: 12px; font-weight: 500;
+  }
+
+  /* Cute Avatars */
+  .avatar {
+    width: 22px; height: 22px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    color: #fff; letter-spacing: 0.02em;
+  }
+  .avatar.sm { width: 18px; height: 18px; font-size: 9px; }
+  .avatar.lg { width: 32px; height: 32px; font-size: 12px; }
+
+  /* Repo Subheader */
+  .repo-hdr { background: var(--surface); border-bottom: 1px solid var(--border); padding: 16px 24px 0; }
+  .repo-hdr-inner { max-width: 1260px; margin: 0 auto; }
+  .repo-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+  .repo-ident { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .repo-ident-name { font-size: 19px; letter-spacing: -0.02em; display: inline-flex; align-items: center; gap: 6px; }
+  .repo-ident-name .org { color: var(--muted); font-weight: 500; cursor: pointer; }
+  .repo-ident-name .org:hover { color: var(--accent); text-decoration: underline; }
+  .repo-ident-name .name { color: var(--ink); font-weight: 700; }
+  .repo-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  .repo-tabs { display: flex; gap: 4px; overflow-x: auto; margin-bottom: -1px; }
+  .repo-tab {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    padding: 9px 13px; font-size: 13px; font-weight: 500; color: var(--ink-soft);
+    cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    border-radius: 7px 7px 0 0; transition: background 0.12s, color 0.12s; white-space: nowrap;
+  }
+  .repo-tab:hover { background: var(--bg-subtle); color: var(--ink); }
+  .repo-tab.active { border-bottom-color: #fd8c73; color: var(--ink); font-weight: 600; }
+  .counter {
+    background: var(--bg-subtle); color: var(--ink-soft); border-radius: 999px;
+    padding: 1px 7px; font-size: 11px; font-weight: 600;
+  }
+  .counter.highlight { background: var(--green-bg); color: var(--green); }
+
+  /* Layout & Cards */
+  .container { max-width: 1260px; margin: 22px auto; padding: 0 24px 64px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+    margin-bottom: 16px; overflow: hidden; box-shadow: var(--shadow-sm);
+  }
+  .card-hd {
+    background: var(--bg-subtle); border-bottom: 1px solid var(--border);
+    padding: 10px 14px; display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; font-weight: 600; font-size: 13px; color: var(--ink);
+  }
+  .card-bd { padding: 15px; }
+
+  /* Org Home Banner */
+  .org-hero {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px 24px; margin-bottom: 20px; box-shadow: var(--shadow-sm);
+    display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+    position: relative; overflow: hidden;
+  }
+  .org-hero::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+    background: linear-gradient(90deg, #2ea043, #0969da, #8250df, #ec4899);
+  }
+  .org-badge {
+    width: 52px; height: 52px; border-radius: 14px;
+    background: linear-gradient(135deg, #0969da, #8250df);
+    color: #fff; font-weight: 800; font-size: 20px;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(9, 105, 218, 0.25); flex-shrink: 0;
+  }
+  .hero-stats { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat-tile {
+    background: var(--bg); border: 1px solid var(--border-muted); border-radius: 10px;
+    padding: 8px 14px; min-width: 108px;
+  }
+  .stat-tile .val { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
+  .stat-tile .lbl { font-size: 11px; color: var(--muted); }
+
+  .repo-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .repo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(365px, 1fr)); gap: 16px; }
+  .repo-card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; cursor: pointer; position: relative; overflow: hidden;
+    transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    box-shadow: var(--shadow-sm); display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+  }
+  .repo-card:hover { transform: translateY(-2px); border-color: var(--accent); box-shadow: var(--shadow-md); }
+  .lang-bar { height: 7px; border-radius: 999px; overflow: hidden; display: flex; gap: 2px; background: var(--bg-subtle); }
+  .lang-seg { height: 100%; border-radius: 999px; }
+
+  /* Grids */
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .code-layout { display: grid; grid-template-columns: 1.35fr 0.95fr; gap: 18px; align-items: start; }
+  .pr-layout { display: grid; grid-template-columns: 360px 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 960px) { .grid-2, .code-layout, .pr-layout { grid-template-columns: 1fr; } }
+
+  /* Pills & Buttons */
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    border: 1px solid var(--border); background: var(--bg-subtle); color: var(--ink-soft);
+  }
+  .pill.green { background: var(--green-bg); color: var(--green); border-color: var(--green-border); }
+  .pill.red { background: var(--red-bg); color: var(--red); border-color: var(--red-border); }
+  .pill.amber { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-border); }
+  .pill.purple { background: var(--purple-bg); color: var(--purple); border-color: var(--purple-border); }
+  .pill.blue { background: var(--accent-soft); color: var(--accent); border-color: rgba(9,105,218,0.28); }
+  .pill.solid-green { background: var(--green-btn); color: #fff; border-color: transparent; padding: 3px 11px; font-size: 12px; }
+  .pill.solid-purple { background: var(--purple); color: #fff; border-color: transparent; padding: 3px 11px; font-size: 12px; }
+  .pill.solid-red { background: var(--red); color: #fff; border-color: transparent; padding: 3px 11px; font-size: 12px; }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+    padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer;
+    box-shadow: var(--shadow-sm); transition: background 0.12s, border-color 0.12s, transform 0.08s;
+  }
+  .btn:hover { background: var(--bg-subtle); border-color: var(--muted); }
+  .btn:active { transform: scale(0.985); }
+  .btn.primary { background: var(--green-btn); border-color: rgba(27,31,36,0.15); color: #fff; }
+  .btn.primary:hover { background: var(--green-btn-hover); }
+  .btn.spark {
+    background: linear-gradient(135deg, #0969da, #8250df); border-color: transparent; color: #fff;
+    box-shadow: 0 2px 10px rgba(130, 80, 223, 0.25);
+  }
+  .btn.spark:hover { filter: brightness(1.07); }
+  .btn.danger { color: var(--red); }
+  .btn.danger:hover { background: var(--red-bg); border-color: var(--red-border); }
+  .btn.sm { padding: 4px 9px; font-size: 11px; }
+  .btn.seg.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(9,105,218,0.35); }
+
+  input, select, textarea {
+    border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; font-size: 13px;
+    font-family: var(--sans); background: var(--surface); color: var(--ink); outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 13px; border-bottom: 1px solid var(--border-muted); vertical-align: top; }
+  th { background: var(--bg-subtle); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  tbody tr { transition: background 0.1s; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: var(--surface-hover); }
+
+  /* Markdown Reader */
+  .md-body h1 { font-size: 18px; margin: 0 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--border-muted); }
+  .md-body h2 { font-size: 15px; margin: 14px 0 6px; }
+  .md-body h3 { font-size: 13px; margin: 12px 0 4px; }
+  .md-body p { margin: 0 0 8px; color: var(--ink-soft); }
+  .md-body ul, .md-body ol { margin: 4px 0 10px; padding-left: 20px; color: var(--ink-soft); }
+  .md-body li { margin-bottom: 3px; }
+  .wikilink-chip {
+    display: inline-flex; align-items: center; gap: 3px; background: var(--accent-soft);
+    color: var(--accent); border-radius: 5px; padding: 0 6px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .cite-chip {
+    display: inline-flex; align-items: center; gap: 3px; background: var(--purple-bg);
+    color: var(--purple); border: 1px solid var(--purple-border); border-radius: 999px;
+    padding: 0 7px; font-size: 11px; font-weight: 600; cursor: pointer;
+  }
+
+  /* GitHub PR List & Detail */
+  .pr-item {
+    padding: 12px 14px; border-bottom: 1px solid var(--border-muted); cursor: pointer;
+    display: flex; gap: 10px; align-items: flex-start; transition: background 0.1s;
+  }
+  .pr-item:hover { background: var(--surface-hover); }
+  .pr-item.active { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .pr-subtabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin: 12px 0 14px; }
+  .pr-subtab {
+    background: none; border: none; border-bottom: 2px solid transparent; padding: 7px 12px;
+    font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; margin-bottom: -1px;
+  }
+  .pr-subtab.active { color: var(--ink); border-bottom-color: var(--accent); }
+
+  /* Authentic Diff Cards */
+  .diff-card { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 12px; overflow: hidden; }
+  .diff-hd {
+    background: var(--bg-subtle); padding: 8px 12px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px;
+  }
+  .diff-row {
+    display: grid; grid-template-columns: 28px 1fr; font-family: var(--mono); font-size: 12px;
+    border-bottom: 1px solid var(--border-muted);
+  }
+  .diff-row:last-child { border-bottom: none; }
+  .diff-gutter {
+    text-align: center; padding: 5px 0; user-select: none; font-weight: 700;
+    border-right: 1px solid var(--border-muted); opacity: 0.75;
+  }
+  .diff-code { padding: 5px 10px; word-break: break-word; }
+  .diff-row.add { background: var(--green-bg); }
+  .diff-row.add .diff-gutter { color: var(--green); }
+  .diff-row.del { background: var(--red-bg); }
+  .diff-row.del .diff-gutter { color: var(--red); }
+  .diff-row.lock { background: var(--amber-bg); }
+  .diff-row.lock .diff-gutter { color: var(--amber); }
+  .diff-row.cite { background: var(--purple-bg); font-family: var(--sans); }
+  .diff-row.cite .diff-gutter { color: var(--purple); }
+
+  /* Merge Box */
+  .merge-box {
+    border: 1px solid var(--border); border-radius: 10px; overflow: hidden; margin-top: 16px;
+    background: var(--surface);
+  }
+  .merge-box-checks { padding: 12px 14px; border-bottom: 1px solid var(--border-muted); }
+  .check-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 12px; }
+  .dot { width: 9px; height: 9px; border-radius: 999px; display: inline-block; flex-shrink: 0; }
+  .dot.pass { background: var(--green); }
+  .dot.warn { background: var(--amber); }
+  .dot.fail { background: var(--red); }
+  .merge-box-footer {
+    background: var(--bg-subtle); padding: 12px 14px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+
+  /* Timeline Comments */
+  .timeline { position: relative; padding-left: 20px; }
+  .timeline::before { content: ""; position: absolute; left: 9px; top: 8px; bottom: 8px; width: 2px; background: var(--border-muted); }
+  .tl-item { position: relative; margin-bottom: 12px; }
+  .tl-dot { position: absolute; left: -16px; top: 10px; width: 12px; height: 12px; border-radius: 999px; border: 2px solid var(--surface); background: var(--accent); }
+  .tl-dot.approve { background: var(--green); }
+  .tl-dot.request_changes { background: var(--red); }
+  .tl-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+  .tl-hd { background: var(--bg-subtle); padding: 7px 11px; border-bottom: 1px solid var(--border-muted); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+  .tl-bd { padding: 10px 12px; font-size: 13px; color: var(--ink-soft); }
+
+  /* Entity Slide-Over Drawer */
+  .backdrop { position: fixed; inset: 0; background: rgba(13,17,23,0.45); z-index: 60; display: none; backdrop-filter: blur(2px); }
+  .backdrop.open { display: block; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 94vw);
+    background: var(--surface); border-left: 1px solid var(--border); z-index: 65;
+    box-shadow: var(--shadow-lg); transform: translateX(100%); transition: transform 0.2s ease;
+    display: flex; flex-direction: column;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-hd { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--bg-subtle); }
+  .drawer-bd { padding: 16px 18px; overflow-y: auto; flex: 1; }
+
+  /* Command Palette */
+  .cmd-modal {
+    position: fixed; inset: 0; z-index: 80; display: none; align-items: flex-start; justify-content: center;
+    padding-top: 12vh; background: rgba(13,17,23,0.52); backdrop-filter: blur(3px);
+  }
+  .cmd-modal.open { display: flex; }
+  .cmd-box {
+    width: min(560px, 92vw); background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; box-shadow: var(--shadow-lg); overflow: hidden;
+  }
+  .cmd-input { width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 14px 16px; font-size: 14px; background: var(--surface); }
+  .cmd-input:focus { box-shadow: none; }
+  .cmd-list { max-height: 320px; overflow-y: auto; padding: 6px; }
+  .cmd-row { padding: 8px 12px; border-radius: 7px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
+  .cmd-row:hover { background: var(--accent-soft); }
+
+  /* Trigger Flow Pill */
+  .flow-card {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; background: var(--bg);
+    margin-bottom: 8px; font-size: 12px;
+  }
+
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .toast {
+    position: fixed; right: 22px; bottom: 22px; z-index: 90;
+    background: #1f2328; color: #fff; padding: 10px 15px; border-radius: 10px;
+    font-size: 13px; font-weight: 500; box-shadow: var(--shadow-lg);
+    transform: translateY(12px); opacity: 0; pointer-events: none; transition: all 0.2s ease;
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <div class="brand" onclick="showHome()" title="Back to Repositories">
+      <span class="brand-logo">
+        <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 11 15.2M15.5 7.5 13 15.2"/></svg>
+      </span>
+      <span>LedgerHub</span>
+    </div>
+    <span class="crumb" id="top-crumb">/ <strong>acme</strong></span>
+  </div>
+  <div class="topbar-right">
+    <button class="cmd-btn" onclick="openCmdPalette()" title="Quick Jump (Cmd/Ctrl+K)">
+      <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+      <span>Jump to…</span>
+      <span class="kbd">⌘K</span>
+    </button>
+    <button class="icon-btn" id="theme-btn" onclick="toggleTheme()" title="Toggle Light / Dark theme">
+      <svg class="ic" id="theme-ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+    <span class="actor-pill" id="actor-pill"></span>
+  </div>
+</header>
+
+<div id="repo-header" class="repo-hdr" style="display:none">
+  <div class="repo-hdr-inner">
+    <div class="repo-top">
+      <div class="repo-ident">
+        <span class="repo-ident-name">
+          <svg class="ic ic-lg" style="color:var(--muted)" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span class="org" onclick="showHome()" id="hdr-org">acme</span>
+          <span class="muted">/</span>
+          <span class="name" id="hdr-repo">legal-contracts</span>
+        </span>
+        <span class="pill blue" id="hdr-topic"></span>
+        <select id="branch-select" style="padding:4px 9px;font-size:12px;font-family:var(--mono)" title="Staging branches registered on this repo"></select>
+        <span class="pill amber" id="hdr-locks" title="Human-pinned fields & certified relations"></span>
+      </div>
+      <div class="repo-actions">
+        <button class="btn spark" id="btn-sim-pr" onclick="simulateAgentPR()">
+          <svg class="ic ic-sm" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          Simulate AI Agent PR
+        </button>
+      </div>
+    </div>
+    <nav class="repo-tabs">
+      <button class="repo-tab" data-rtab="records" onclick="switchRepoTab('records')">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        Records &amp; Wiki <span class="counter" id="cnt-records">0</span>
+      </button>
+      <button class="repo-tab active" data-rtab="prs" onclick="switchRepoTab('prs')">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+        Pull Requests <span class="counter highlight" id="cnt-prs">0</span>
+      </button>
+      <button class="repo-tab" data-rtab="conflicts" onclick="switchRepoTab('conflicts')">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        Issues &amp; Audit <span class="counter" id="cnt-conflicts">0</span>
+      </button>
+      <button class="repo-tab" data-rtab="media" onclick="switchRepoTab('media')">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        MediaSet <span class="counter" id="cnt-media">0</span>
+      </button>
+      <button class="repo-tab" data-rtab="actions" onclick="switchRepoTab('actions')">
+        <svg class="ic" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        Actions <span class="counter" id="cnt-actions">0</span>
+      </button>
+      <button class="repo-tab" data-rtab="graph" onclick="switchRepoTab('graph')">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 11 15.2M15.5 7.5 13 15.2"/></svg>
+        Graph
+      </button>
+      <button class="repo-tab" data-rtab="sql" onclick="switchRepoTab('sql')">
+        <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+        SQL Workbench
+      </button>
+    </nav>
+  </div>
+</div>
+
+<main class="container">
+  <!-- HOME: ORG REPOSITORIES -->
+  <section id="view-home">
+    <div class="org-hero">
+      <div style="display:flex;align-items:center;gap:16px">
+        <div class="org-badge">AC</div>
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <h1 style="margin:0;font-size:21px;letter-spacing:-0.02em">Acme Ontology Ledgers</h1>
+            <span class="pill green">OntoLite v0.3 · Zero Deps</span>
+          </div>
+          <div class="muted small" style="margin-top:3px">GitHub-style governance for bi-temporal SQLite knowledge ledgers — typed schemas, human truth locks, virtual wiki, MediaSet, and Pull Requests.</div>
+        </div>
+      </div>
+      <div class="hero-stats" id="hero-stats"></div>
+    </div>
+
+    <div class="repo-toolbar">
+      <div style="display:flex;align-items:center;gap:10px;flex:1;max-width:420px">
+        <input type="search" id="repo-search" placeholder="Find a ledger repository…" oninput="renderRepoCards()" style="width:100%" />
+      </div>
+      <div class="small muted">Click any repository to inspect its ontology, open Pull Requests, and human locks</div>
+    </div>
+    <div class="repo-grid" id="repo-grid"></div>
+  </section>
+
+  <!-- REPO WORKSPACE -->
+  <section id="view-repo" style="display:none">
+    <!-- RECORDS & WIKI -->
+    <div id="rtab-records" style="display:none">
+      <div class="code-layout">
+        <div>
+          <div class="card">
+            <div class="card-hd">
+              <span style="display:inline-flex;align-items:center;gap:6px">
+                <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+                Active Records on <code>main</code>
+              </span>
+              <div style="display:flex;gap:8px;align-items:center">
+                <input type="search" id="ent-search" placeholder="Filter records…" oninput="loadRepoEntities()" style="width:160px;padding:4px 8px;font-size:12px" />
+                <select id="ent-type-filter" onchange="loadRepoEntities()" style="padding:4px 8px;font-size:12px"><option value="">All types</option></select>
+              </div>
+            </div>
+            <div style="overflow-x:auto">
+              <table>
+                <thead><tr><th>Type</th><th>Record &amp; Revision</th><th>Properties &amp; Human Locks</th></tr></thead>
+                <tbody id="ent-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <span id="wiki-active-title">README.md</span>
+              <div id="wiki-page-pills" style="display:flex;gap:5px;flex-wrap:wrap"></div>
+            </div>
+            <div class="card-bd md-body" id="readme-box"><div class="muted small">Loading wiki…</div></div>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="card-hd"><span>About this Ledger</span></div>
+            <div class="card-bd">
+              <div id="about-desc" class="small" style="color:var(--ink-soft);margin-bottom:12px"></div>
+              <div id="about-stats" style="display:flex;flex-direction:column;gap:7px" class="small"></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-hd"><span>Ontology Schema &amp; Composition</span></div>
+            <div class="card-bd" id="schema-box"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PULL REQUESTS -->
+    <div id="rtab-prs">
+      <div class="pr-layout">
+        <div class="card">
+          <div class="card-hd">
+            <span>Pull Requests</span>
+            <div style="display:flex;gap:4px">
+              <button class="btn sm seg active" data-prf="open" onclick="setPrFilter('open')">Open</button>
+              <button class="btn sm seg" data-prf="merged" onclick="setPrFilter('merged')">Merged</button>
+              <button class="btn sm seg" data-prf="" onclick="setPrFilter('')">All</button>
+            </div>
+          </div>
+          <div id="pr-list-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-bd" id="pr-detail-box">
+            <div class="muted small">Select a Pull Request on the left to inspect field-level diffs, protected truth locks, source citations, and passive CI checks.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ISSUES & AUDIT -->
+    <div id="rtab-conflicts" style="display:none">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hd"><span>Open Contradictions &amp; Non-Duplicates</span></div>
+          <div class="card-bd" id="conf-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-hd"><span>Governance &amp; Audit Timeline</span></div>
+          <div class="card-bd" id="audit-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MEDIASET -->
+    <div id="rtab-media" style="display:none">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hd">
+            <span>Versioned MediaSet Artifacts</span>
+            <input type="search" id="media-q" placeholder="FTS5 chunk search…" oninput="loadRepoMedia()" style="width:185px;padding:4px 8px;font-size:12px" />
+          </div>
+          <div class="card-bd" id="media-list"></div>
+        </div>
+        <div class="card">
+          <div class="card-hd"><span>Chunks &amp; Provenance Citations</span></div>
+          <div class="card-bd" id="media-detail"><div class="muted small">Select a document to inspect indexed text chunks and linked entities/relations.</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ACTIONS -->
+    <div id="rtab-actions" style="display:none">
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hd">
+            <span>Passive SQLite Outbox Queue</span>
+            <button class="btn primary sm" onclick="drainOutbox()">
+              <svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              Drain Outbox Now
+            </button>
+          </div>
+          <div class="card-bd" id="actions-queue"></div>
+        </div>
+        <div class="card">
+          <div class="card-hd"><span>Workflow Triggers &amp; Action Specs</span></div>
+          <div class="card-bd" id="actions-specs"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- GRAPH -->
+    <div id="rtab-graph" style="display:none">
+      <div class="card">
+        <div class="card-hd">
+          <span>Interactive Ontology Instance Graph</span>
+          <a id="graph-popout" class="btn sm" target="_blank" href="#">Open Fullscreen ↗</a>
+        </div>
+        <div class="card-bd" style="padding:0">
+          <iframe id="graph-frame" style="width:100%;height:630px;border:0;display:block"></iframe>
+        </div>
+      </div>
+    </div>
+
+    <!-- SQL -->
+    <div id="rtab-sql" style="display:none">
+      <div class="card">
+        <div class="card-hd">
+          <span>Sandboxed Read-Only SQL Workbench</span>
+          <span class="pill green">SQLite set_authorizer()</span>
+        </div>
+        <div class="card-bd">
+          <div id="sql-views" style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap"></div>
+          <textarea id="sql-query" rows="3" style="width:100%;font-family:var(--mono)"></textarea>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:10px">
+            <button class="btn primary" onclick="runSql()">Run SELECT</button>
+            <span class="small muted" id="sql-meta"></span>
+          </div>
+          <div id="sql-out" style="margin-top:12px;overflow-x:auto"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ENTITY INSPECTOR DRAWER -->
+<div class="backdrop" id="drawer-bg" onclick="closeDrawer()"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-hd">
+    <strong id="drawer-title">Record Inspector</strong>
+    <button class="btn sm" onclick="closeDrawer()">Close</button>
+  </div>
+  <div class="drawer-bd" id="drawer-body"></div>
+</aside>
+
+<!-- COMMAND PALETTE -->
+<div class="cmd-modal" id="cmd-modal" onclick="if(event.target===this)closeCmdPalette()">
+  <div class="cmd-box">
+    <input class="cmd-input" id="cmd-input" placeholder="Jump to a repository or tab…" oninput="renderCmdList()" />
+    <div class="cmd-list" id="cmd-list"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const PALETTE = ["#2f81f7", "#2ea043", "#a371f7", "#e36209", "#db61a2", "#0ea5e9"];
+const HUB = {
+  actor: "steward:maya",
+  readOnly: false,
+  repos: [],
+  activeSlug: null,
+  activeTab: "prs",
+  prFilter: "open",
+  prSubTab: "diff",
+  activePrId: null,
+  activePrData: null,
+  overview: null,
+};
+
+function esc(v) {
+  return String(v == null ? "" : v).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function colorFor(str) {
+  let h = 0;
+  const s = String(str || "x");
+  for (let i = 0; i < s.length; i++) h = ((h << 5) - h) + s.charCodeAt(i);
+  return PALETTE[Math.abs(h) % PALETTE.length];
+}
+function avatarHtml(actor, sizeCls) {
+  const s = String(actor || "user");
+  const isBot = s.startsWith("agent:") || s.includes("bot") || s.includes("scanner") || s.includes("worker");
+  const bg = isBot ? "linear-gradient(135deg,#0969da,#8250df)" : colorFor(s);
+  const label = isBot
+    ? `<svg class="ic ic-sm" style="stroke:#fff" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>`
+    : esc((s.split(":").pop() || s).slice(0, 2).toUpperCase());
+  return `<span class="avatar ${sizeCls || ''}" style="background:${bg}" title="${esc(s)}">${label}</span>`;
+}
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.innerHTML = `<svg class="ic ic-sm" style="color:#3fb950" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg><span>${esc(msg)}</span>`;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove("show"), 2700);
+}
+async function api(url, opts) {
+  const res = await fetch(url, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message || ("HTTP " + res.status));
+  return data;
+}
+function repoUrl(sub) { return "/api/repos/" + HUB.activeSlug + sub; }
+
+/* Theme Toggle */
+function applyTheme(t) {
+  document.documentElement.setAttribute("data-theme", t);
+  localStorage.setItem("ledgerhub-theme", t);
+  const ic = document.getElementById("theme-ic");
+  if (ic) {
+    ic.innerHTML = t === "dark"
+      ? `<circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>`
+      : `<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>`;
+  }
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "light";
+  applyTheme(cur === "dark" ? "light" : "dark");
+}
+applyTheme(localStorage.getItem("ledgerhub-theme") || "light");
+
+/* Cute Markdown Renderer (pure JS) */
+function renderMarkdown(md) {
+  const lines = String(md || "").split("\n");
+  let html = "";
+  let inList = false;
+  const inline = (s) => esc(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[\[([^\]]+)\]\]/g, (_, p) => `<span class="wikilink-chip" onclick="openWikiPage('${esc(p)}')">[[${esc(p)}]]</span>`)
+    .replace(/\[cite:([^\]]+)\]/g, (_, sid) => `<span class="cite-chip" onclick="switchRepoTab('media');setTimeout(()=>openMedia('${esc(sid)}'),120)">📎 ${esc(sid)}</span>`);
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    if (line.startsWith("# ")) { if (inList) { html += "</ul>"; inList = false; } html += `<h1>${inline(line.slice(2))}</h1>`; }
+    else if (line.startsWith("## ")) { if (inList) { html += "</ul>"; inList = false; } html += `<h2>${inline(line.slice(3))}</h2>`; }
+    else if (line.startsWith("### ")) { if (inList) { html += "</ul>"; inList = false; } html += `<h3>${inline(line.slice(4))}</h3>`; }
+    else if (/^[-*]\s+/.test(line) || /^\d+\.\s+/.test(line)) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${inline(line.replace(/^([-*]|\d+\.)\s+/, ""))}</li>`;
+    } else if (!line.trim()) {
+      if (inList) { html += "</ul>"; inList = false; }
+    } else {
+      if (inList) { html += "</ul>"; inList = false; }
+      html += `<p>${inline(line)}</p>`;
+    }
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+
+/* Home View */
+async function showHome() {
+  HUB.activeSlug = null;
+  document.getElementById("repo-header").style.display = "none";
+  document.getElementById("view-repo").style.display = "none";
+  document.getElementById("view-home").style.display = "block";
+  document.getElementById("top-crumb").innerHTML = `/ <strong>acme</strong>`;
+  const data = await api("/api/repos");
+  HUB.actor = data.actor;
+  HUB.readOnly = data.read_only;
+  HUB.repos = data.repos || [];
+  document.getElementById("actor-pill").innerHTML = `${avatarHtml(HUB.actor, "sm")}<span>${esc(HUB.readOnly ? "Read-Only" : HUB.actor)}</span>`;
+
+  const totals = HUB.repos.reduce((acc, r) => {
+    const c = r.counts || {};
+    acc.entities += c.entities || 0;
+    acc.openPrs += c.open_proposals || 0;
+    acc.locks += (c.pinned_entities || 0) + (c.certified_relations || 0);
+    acc.media += c.media_items || 0;
+    return acc;
+  }, { entities: 0, openPrs: 0, locks: 0, media: 0 });
+
+  document.getElementById("hero-stats").innerHTML = `
+    <div class="stat-tile"><div class="val">${HUB.repos.length}</div><div class="lbl">Ledger Repos</div></div>
+    <div class="stat-tile"><div class="val" style="color:var(--green)">${totals.openPrs}</div><div class="lbl">Open PRs</div></div>
+    <div class="stat-tile"><div class="val">${totals.entities}</div><div class="lbl">Active Records</div></div>
+    <div class="stat-tile"><div class="val" style="color:var(--amber)">${totals.locks}</div><div class="lbl">Human Locks</div></div>
+  `;
+  renderRepoCards();
+}
+
+function renderRepoCards() {
+  const q = ((document.getElementById("repo-search") || {}).value || "").trim().toLowerCase();
+  const list = HUB.repos.filter(r => !q || r.slug.toLowerCase().includes(q) || (r.description || "").toLowerCase().includes(q));
+  document.getElementById("repo-grid").innerHTML = list.map(r => {
+    const c = r.counts || {};
+    const types = r.entity_types || [];
+    const segs = types.map((t, i) => `<div class="lang-seg" style="flex:1;background:${PALETTE[i % PALETTE.length]}" title="${esc(t)}"></div>`).join("");
+    return `
+      <div class="repo-card" onclick="openRepo('${esc(r.slug)}')">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
+            <span style="display:inline-flex;align-items:center;gap:7px">
+              <svg class="ic" style="color:var(--muted)" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+              <strong style="font-size:15px;color:var(--accent)">${esc(r.slug)}</strong>
+            </span>
+            <span class="pill ${c.open_proposals ? 'green' : ''}">
+              <svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+              ${c.open_proposals} open PR
+            </span>
+          </div>
+          <div class="small muted" style="margin-bottom:12px">${esc(r.description)}</div>
+          <div class="lang-bar" style="margin-bottom:9px">${segs || '<div class="lang-seg" style="flex:1;background:var(--border)"></div>'}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${types.map((t, i) => `<span class="small muted" style="display:inline-flex;align-items:center;gap:4px"><span class="dot" style="background:${PALETTE[i % PALETTE.length]}"></span>${esc(t)}</span>`).join("")}
+          </div>
+        </div>
+        <div class="small muted" style="display:flex;gap:14px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border-muted)">
+          <span><strong>${c.entities}</strong> records</span>
+          <span><strong>${c.relations}</strong> edges</span>
+          <span><strong>${(c.pinned_entities||0)+(c.certified_relations||0)}</strong> locks</span>
+          <span><strong>${c.media_items||0}</strong> media</span>
+          ${c.pending_actions ? `<span class="pill amber">${c.pending_actions} queued</span>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("") || `<div class="muted small">No repositories match "${esc(q)}".</div>`;
+}
+
+/* Repo Workspace */
+async function openRepo(slug, tab) {
+  HUB.activeSlug = slug;
+  HUB.activePrId = null;
+  document.getElementById("view-home").style.display = "none";
+  document.getElementById("repo-header").style.display = "block";
+  document.getElementById("view-repo").style.display = "block";
+  const [org, name] = slug.split("/");
+  document.getElementById("top-crumb").innerHTML = `/ <span style="cursor:pointer" onclick="showHome()">${esc(org)}</span> / <strong>${esc(name)}</strong>`;
+  document.getElementById("hdr-org").textContent = org;
+  document.getElementById("hdr-repo").textContent = name;
+  const spec = HUB.repos.find(r => r.slug === slug);
+  document.getElementById("hdr-topic").textContent = spec ? spec.topic : "Ontology Ledger";
+  document.getElementById("about-desc").textContent = spec ? spec.description : "";
+  await refreshRepoOverview();
+  switchRepoTab(tab || "prs");
+}
+
+async function refreshRepoOverview() {
+  const [ov, br] = await Promise.all([api(repoUrl("/overview")), api(repoUrl("/branches"))]);
+  HUB.overview = ov;
+  const c = ov.counts;
+  document.getElementById("cnt-records").textContent = c.entities;
+  document.getElementById("cnt-prs").textContent = c.open_proposals || 0;
+  document.getElementById("cnt-conflicts").textContent = (c.contradictions || 0) + (c.inconsistencies || 0);
+  document.getElementById("cnt-media").textContent = c.media_items || 0;
+  document.getElementById("cnt-actions").textContent = c.pending_actions || 0;
+  document.getElementById("hdr-locks").innerHTML = `<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>${(c.pinned_entities||0)+(c.certified_relations||0)} locks`;
+
+  const branches = br.branches || [];
+  document.getElementById("branch-select").innerHTML =
+    `<option value="main">⎇ main (default)</option>` +
+    branches.map(b => `<option value="${esc(b.name)}">⎇ ${esc(b.name)}${b.exists ? "" : " (discarded)"}</option>`).join("");
+
+  document.getElementById("about-stats").innerHTML = `
+    <div><strong>${c.entities}</strong> active entities · <strong>${c.relations}</strong> bi-temporal edges</div>
+    <div><strong>${c.revisions}</strong> preserved entity revisions · <strong>${c.pinned_entities}</strong> pinned · <strong>${c.certified_relations}</strong> certified</div>
+    <div><strong>${c.wiki_pages || 0}</strong> wiki pages · <strong>${c.media_items || 0}</strong> MediaSet docs · <strong>${c.views}</strong> SQL views</div>
+  `;
+
+  const totalE = Math.max(1, c.entities || 1);
+  const bar = (ov.entity_types || []).map((t, i) => `<div class="lang-seg" style="width:${Math.max(8, Math.round((t.count/totalE)*100))}%;background:${PALETTE[i % PALETTE.length]}" title="${esc(t.name)}: ${t.count}"></div>`).join("");
+  document.getElementById("schema-box").innerHTML = `
+    <div class="lang-bar" style="margin-bottom:12px">${bar}</div>
+    ${(ov.entity_types || []).map((t, i) => `
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:1px solid var(--border-muted)" class="small">
+        <span style="display:inline-flex;align-items:center;gap:6px"><span class="dot" style="background:${PALETTE[i%PALETTE.length]}"></span><strong>${esc(t.name)}</strong></span>
+        <span class="muted">${t.count} records</span>
+      </div>
+    `).join("")}
+    <div class="small muted" style="margin-top:10px">Relations: ${(ov.relation_types || []).map(r => `<code>${esc(r.type || r.name)}</code>`).join(" ")}</div>
+  `;
+
+  const sel = document.getElementById("ent-type-filter");
+  sel.innerHTML = `<option value="">All types</option>` + (ov.entity_types || []).map(t => `<option value="${esc(t.name)}">${esc(t.name)} (${t.count})</option>`).join("");
+  document.getElementById("sql-views").innerHTML = (ov.views || []).map(v =>
+    `<button class="btn sm" onclick="document.getElementById('sql-query').value='SELECT * FROM ${esc(v)} LIMIT 25';runSql()">${esc(v)}</button>`
+  ).join("");
+  if (ov.views && ov.views.length && !document.getElementById("sql-query").value) {
+    document.getElementById("sql-query").value = "SELECT * FROM " + ov.views[0] + " LIMIT 25";
+  }
+}
+
+function switchRepoTab(tab) {
+  HUB.activeTab = tab;
+  document.querySelectorAll(".repo-tab").forEach(b => b.classList.toggle("active", b.dataset.rtab === tab));
+  ["records","prs","conflicts","media","actions","graph","sql"].forEach(t => {
+    document.getElementById("rtab-" + t).style.display = (t === tab) ? "block" : "none";
+  });
+  if (tab === "records") { loadRepoEntities(); loadRepoWiki(); }
+  if (tab === "prs") loadRepoPRs();
+  if (tab === "conflicts") loadRepoConflicts();
+  if (tab === "media") loadRepoMedia();
+  if (tab === "actions") loadRepoActions();
+  if (tab === "graph") {
+    const u = repoUrl("/graph.html");
+    document.getElementById("graph-frame").src = u;
+    document.getElementById("graph-popout").href = u;
+  }
+}
+
+/* Records & Wiki */
+async function loadRepoEntities() {
+  const t = (document.getElementById("ent-type-filter") || {}).value || "";
+  const q = ((document.getElementById("ent-search") || {}).value || "").trim();
+  const params = new URLSearchParams();
+  if (t) params.set("type", t);
+  if (q) params.set("q", q);
+  const qs = params.toString() ? ("?" + params.toString()) : "";
+  const data = await api(repoUrl("/entities" + qs));
+  const items = data.items || data.entities || [];
+  document.getElementById("ent-tbody").innerHTML = items.map(e => {
+    const pins = Object.entries(e.pinned_props || {}).map(([k, v]) => `<span class="pill amber">🔒 ${esc(k)} · ${esc(v.pinned_by || "pinned")}</span>`).join(" ");
+    const props = Object.entries(e.props || {}).filter(([k]) => k !== "body").slice(0, 4).map(([k, v]) => `<code>${esc(k)}=${esc(JSON.stringify(v))}</code>`).join(" ");
+    return `<tr class="clickable" onclick="openEntityDrawer('${esc(e.id)}')">
+      <td><span class="pill blue">${esc(e.type)}</span></td>
+      <td><strong>${esc(e.name)}</strong><div class="small muted"><code>${esc(e.id)}</code> · rev ${e.revision}</div></td>
+      <td><div class="small">${props}</div>${pins ? `<div style="margin-top:5px">${pins}</div>` : ""}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="3" class="muted small">No records found.</td></tr>`;
+}
+
+async function openEntityDrawer(eid) {
+  const data = await api(repoUrl("/entities/" + encodeURIComponent(eid)));
+  const e = data.entity;
+  document.getElementById("drawer-title").textContent = `${e.type}: ${e.name}`;
+  const propsRows = Object.entries(e.props || {}).map(([k, v]) => {
+    const pin = (e.pinned_props || {})[k];
+    return `<tr>
+      <td><code>${esc(k)}</code></td>
+      <td><code>${esc(JSON.stringify(v))}</code></td>
+      <td>${pin
+        ? `<span class="pill amber">🔒 ${esc(pin.pinned_by || "pinned")}</span>`
+        : (!HUB.readOnly ? `<button class="btn sm" onclick="pinField('${esc(e.id)}','${esc(k)}')">Pin</button>` : "")
+      }</td>
+    </tr>`;
+  }).join("");
+  const rels = (data.relations || []).map(r => `
+    <div style="padding:6px 0;border-bottom:1px solid var(--border-muted)" class="small">
+      <strong>${esc(r.type)}</strong> → <code>${esc(r.to_entity === e.id ? r.from_entity : r.to_entity)}</code>
+      ${r.certified_by ? `<span class="pill green">✓ certified by ${esc(r.certified_by)}</span>` : ""}
+    </div>
+  `).join("") || `<div class="muted small">No linked relations.</div>`;
+  document.getElementById("drawer-body").innerHTML = `
+    <div class="small muted" style="margin-bottom:12px"><code>${esc(e.id)}</code> · Revision ${e.revision} · ${(data.versions || []).length} historical version(s)</div>
+    <h4 style="margin:0 0 8px">Properties &amp; Field Locks</h4>
+    <table style="margin-bottom:16px"><thead><tr><th>Field</th><th>Value</th><th>Lock</th></tr></thead><tbody>${propsRows}</tbody></table>
+    <h4 style="margin:0 0 8px">Relations</h4>
+    <div style="margin-bottom:16px">${rels}</div>
+    <h4 style="margin:0 0 8px">Comments (${(data.comments || []).length})</h4>
+    ${(data.comments || []).map(c => `<div class="small" style="padding:7px 9px;border:1px solid var(--border-muted);border-radius:7px;margin-bottom:6px"><strong>${esc(c.by_id || "user")}</strong>: ${esc(c.body)}</div>`).join("") || '<div class="muted small">No comments yet.</div>'}
+  `;
+  document.getElementById("drawer-bg").classList.add("open");
+  document.getElementById("drawer").classList.add("open");
+}
+function closeDrawer() {
+  document.getElementById("drawer-bg").classList.remove("open");
+  document.getElementById("drawer").classList.remove("open");
+}
+async function pinField(eid, field) {
+  await api(repoUrl("/entities/" + encodeURIComponent(eid) + "/pin"), {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ fields: [field] }),
+  });
+  toast(`Pinned ${field} on ${eid}`);
+  await refreshRepoOverview();
+  await loadRepoEntities();
+  await openEntityDrawer(eid);
+}
+
+async function loadRepoWiki() {
+  const w = await api(repoUrl("/wiki"));
+  const pages = w.pages || [];
+  document.getElementById("wiki-page-pills").innerHTML = pages.map(p =>
+    `<button class="btn sm" onclick="openWikiPage('${esc(p.path)}')">${esc(p.path)}</button>`
+  ).join("");
+  const readme = pages.find(p => p.path.toLowerCase() === "readme" || p.path.toLowerCase() === "readme.md") || pages[0];
+  if (readme) await openWikiPage(readme.path);
+  else document.getElementById("readme-box").innerHTML = `<div class="muted small">No wiki pages yet.</div>`;
+}
+async function openWikiPage(wpath) {
+  try {
+    const doc = await api(repoUrl("/wiki/" + encodeURIComponent(wpath)));
+    document.getElementById("wiki-active-title").textContent = doc.page.path;
+    document.getElementById("readme-box").innerHTML = renderMarkdown(doc.page.body || "");
+  } catch (err) {
+    toast("Wiki page not found: " + wpath);
+  }
+}
+
+/* Pull Requests */
+function setPrFilter(st) {
+  HUB.prFilter = st;
+  HUB.activePrId = null;
+  document.querySelectorAll("[data-prf]").forEach(b => b.classList.toggle("active", b.dataset.prf === st));
+  loadRepoPRs();
+}
+async function loadRepoPRs() {
+  const qs = HUB.prFilter ? ("?status=" + encodeURIComponent(HUB.prFilter)) : "";
+  const data = await api(repoUrl("/proposals" + qs));
+  document.getElementById("cnt-prs").textContent = (data.counts && data.counts.open) || 0;
+  const prs = data.proposals || [];
+  const box = document.getElementById("pr-list-box");
+  if (!prs.length) {
+    box.innerHTML = `<div class="card-bd muted small">No ${esc(HUB.prFilter || "")} Pull Requests. Click <strong>Simulate AI Agent PR</strong> above to watch an agent propose a live change!</div>`;
+    return;
+  }
+  box.innerHTML = prs.map(pr => {
+    const iconColor = pr.status === "open" ? "var(--green)" : (pr.status === "merged" ? "var(--purple)" : "var(--red)");
+    const active = HUB.activePrId === pr.id ? "active" : "";
+    return `
+      <div class="pr-item ${active}" onclick="openRepoPR('${esc(pr.id)}')">
+        <svg class="ic" style="color:${iconColor};margin-top:2px" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" y1="9" x2="6" y2="21"/></svg>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;line-height:1.35">${esc(pr.title)}</div>
+          <div class="small muted" style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span>#${pr.number}</span>
+            <span>by <strong>${esc(pr.author)}</strong></span>
+            ${(pr.approvals && pr.approvals.length) ? `<span class="pill green">✓ ${pr.approvals.length}</span>` : ""}
+          </div>
+          <div style="margin-top:5px;display:flex;gap:4px;flex-wrap:wrap">
+            ${(pr.labels || []).map(l => `<span class="pill">${esc(l)}</span>`).join("")}
+          </div>
+        </div>
+      </div>
+    `;
+  }).join("");
+  if (!HUB.activePrId && prs.length) openRepoPR(prs[0].id);
+}
+
+async function openRepoPR(pid) {
+  HUB.activePrId = pid;
+  document.querySelectorAll(".pr-item").forEach(el => el.classList.remove("active"));
+  const data = await api(repoUrl("/proposals/" + encodeURIComponent(pid)));
+  HUB.activePrData = data;
+  // Highlight selected row
+  loadPrDetailView();
+}
+
+function setPrSubTab(st) {
+  HUB.prSubTab = st;
+  loadPrDetailView();
+}
+
+function loadPrDetailView() {
+  const data = HUB.activePrData;
+  if (!data) return;
+  const pr = data.proposal;
+  const diff = data.diff || {};
+  const sum = diff.summary || {};
+  const statusPill = pr.status === "open"
+    ? `<span class="pill solid-green">Open</span>`
+    : (pr.status === "merged" ? `<span class="pill solid-purple">Merged</span>` : `<span class="pill solid-red">Closed</span>`);
+
+  const diffCards = [
+    ...(diff.entities_created || []).map(e => `
+      <div class="diff-card">
+        <div class="diff-hd">
+          <span><strong>${esc(e.type)} · ${esc(e.name)}</strong> <code>${esc(e.id)}</code></span>
+          <span class="pill green">Added Record</span>
+        </div>
+        ${Object.entries(e.props || {}).map(([k, v]) => `<div class="diff-row add"><div class="diff-gutter">+</div><div class="diff-code">${esc(k)}: ${esc(JSON.stringify(v))}</div></div>`).join("")}
+        ${(e.citations || []).map(c => `<div class="diff-row cite"><div class="diff-gutter">📎</div><div class="diff-code"><strong>${esc(c.source_id)}</strong> — "${esc(c.quote || "")}" <span class="muted">(${Math.round((c.confidence||1)*100)}%)</span></div></div>`).join("")}
+      </div>
+    `),
+    ...(diff.entities_revised || []).map(e => `
+      <div class="diff-card">
+        <div class="diff-hd">
+          <span><strong>${esc(e.type)} · ${esc(e.name)}</strong> <code>${esc(e.id)}</code></span>
+          <span class="pill blue">Modified Record</span>
+        </div>
+        ${(e.changes || []).map(ch => `
+          <div class="diff-row del"><div class="diff-gutter">−</div><div class="diff-code">${esc(ch.field)}: ${esc(JSON.stringify(ch.before))}</div></div>
+          <div class="diff-row ${ch.pinned_by ? 'lock' : 'add'}">
+            <div class="diff-gutter">${ch.pinned_by ? '🔒' : '+'}</div>
+            <div class="diff-code">${esc(ch.field)}: ${esc(JSON.stringify(ch.after))} ${ch.pinned_by ? `<span class="pill amber" style="margin-left:6px">Pinned by ${esc(ch.pinned_by)} — preserved on merge</span>` : ""}</div>
+          </div>
+        `).join("")}
+        ${(e.citations || []).map(c => `<div class="diff-row cite"><div class="diff-gutter">📎</div><div class="diff-code"><strong>${esc(c.source_id)}</strong> — "${esc(c.quote || "")}"</div></div>`).join("")}
+      </div>
+    `),
+    ...(diff.relations_created || []).map(r => `
+      <div class="diff-card">
+        <div class="diff-hd">
+          <span><strong>${esc(r.from_name)}</strong> —[<code>${esc(r.type)}</code>]→ <strong>${esc(r.to_name)}</strong></span>
+          <span class="pill green">Added Relation</span>
+        </div>
+        ${(r.citations || []).map(c => `<div class="diff-row cite"><div class="diff-gutter">📎</div><div class="diff-code"><strong>${esc(c.source_id)}</strong> — "${esc(c.quote || "")}"</div></div>`).join("")}
+      </div>
+    `),
+    ...(diff.relations_retired || []).map(r => `
+      <div class="diff-card">
+        <div class="diff-hd">
+          <span><strong>${esc(r.from_name)}</strong> —[<code>${esc(r.type)}</code>]→ <strong>${esc(r.to_name)}</strong></span>
+          <span class="pill red">Retired Relation</span>
+        </div>
+        ${r.certified_by ? `<div class="diff-row lock"><div class="diff-gutter">🛡</div><div class="diff-code">Certified by ${esc(r.certified_by)} — protected on merge</div></div>` : ""}
+      </div>
+    `),
+  ].join("") || `<div class="muted small">No entity or relation diff recorded.</div>`;
+
+  const checksRows = (pr.last_check && pr.last_check.checks)
+    ? pr.last_check.checks.map(c => `
+        <div class="check-row">
+          <span style="display:inline-flex;align-items:center;gap:8px"><span class="dot ${esc(c.status)}"></span><strong>${esc(c.name)}</strong><span class="muted">${esc(c.summary)}</span></span>
+          <span class="pill ${c.status==='pass'?'green':(c.status==='warn'?'amber':'red')}">${esc(c.status)}</span>
+        </div>
+      `).join("")
+    : `<div class="muted small">No passive check run yet.</div>`;
+
+  const timelineHtml = (pr.reviews || []).map(r => `
+    <div class="tl-item">
+      <div class="tl-dot ${esc(r.verdict)}"></div>
+      <div class="tl-card">
+        <div class="tl-hd">
+          <span style="display:inline-flex;align-items:center;gap:7px">
+            ${avatarHtml(r.by, "sm")}
+            <strong>${esc(r.by)}</strong>
+            <span class="pill ${r.verdict==='approve'?'green':(r.verdict==='request_changes'?'red':'blue')}">${esc(r.verdict)}</span>
+            ${r.field ? `<span class="pill">field: ${esc(r.field)}</span>` : ""}
+          </span>
+          <span class="muted">${esc(r.created_at)}</span>
+        </div>
+        ${r.body ? `<div class="tl-bd">${esc(r.body)}</div>` : ""}
+      </div>
+    </div>
+  `).join("") || `<div class="muted small" style="margin-bottom:10px">No review comments yet.</div>`;
+
+  const mergeBox = pr.status === "open" ? `
+    <div class="merge-box">
+      <div class="merge-box-checks">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+          <strong style="font-size:13px">Passive CI Checks</strong>
+          <button class="btn sm" onclick="prCheck('${esc(pr.id)}')">Re-run checks</button>
+        </div>
+        ${checksRows}
+      </div>
+      <div class="merge-box-footer">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <select id="merge-policy" style="font-size:12px;padding:5px 8px">
+            <option value="respect_locks" selected>Merge: Respect Human Locks (Recommended)</option>
+            <option value="raise">Merge: Strict (Fail on Any Conflict)</option>
+            <option value="prefer_main">Merge: Prefer Main on Ties</option>
+          </select>
+          ${!HUB.readOnly ? `
+            <button class="btn primary" onclick="prMerge('${esc(pr.id)}')">Merge pull request</button>
+            <button class="btn danger sm" onclick="prClose('${esc(pr.id)}')">Close PR</button>
+          ` : ""}
+        </div>
+        <span class="small muted">${(pr.approvals||[]).length} approval(s)</span>
+      </div>
+    </div>
+    ${!HUB.readOnly ? `
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">
+        <input id="hub-pr-comment" type="text" placeholder="Write a review comment…" style="flex:1;min-width:200px" />
+        <button class="btn" onclick="prReview('${esc(pr.id)}','approve')">✓ Approve</button>
+        <button class="btn" onclick="prReview('${esc(pr.id)}','request_changes')">Request changes</button>
+        <button class="btn" onclick="prReview('${esc(pr.id)}','comment')">Comment</button>
+      </div>
+    ` : ""}
+  ` : `
+    <div class="merge-box">
+      <div class="merge-box-footer">
+        <span style="display:inline-flex;align-items:center;gap:8px">
+          ${statusPill}
+          <span class="small">by <strong>${esc(pr.merged_by || pr.closed_by || "maintainer")}</strong> · checkpoint <code>${esc(pr.merge_checkpoint || "—")}</code></span>
+        </span>
+      </div>
+    </div>
+  `;
+
+  const totalChanged = (sum.entities_created||0) + (sum.entities_revised||0) + (sum.relations_created||0) + (sum.relations_retired||0);
+  document.getElementById("pr-detail-box").innerHTML = `
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div>
+        <h2 style="margin:0 0 6px;font-size:19px;letter-spacing:-0.01em">${esc(pr.title)} <span class="muted" style="font-weight:400">#${pr.number}</span></h2>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap" class="small">
+          ${statusPill}
+          ${avatarHtml(pr.author, "sm")}
+          <strong>${esc(pr.author)}</strong>
+          <span class="muted">wants to merge</span>
+          <code>${esc(pr.branch_name)}</code>
+          <span class="muted">→</span>
+          <code>main</code>
+        </div>
+      </div>
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
+        <span class="pill green">+${sum.entities_created||0} entities</span>
+        <span class="pill blue">~${sum.entities_revised||0} revised</span>
+        <span class="pill purple">+${sum.media_added||0} media</span>
+        ${sum.lock_conflicts ? `<span class="pill amber">🔒 ${sum.lock_conflicts} lock(s)</span>` : ""}
+      </div>
+    </div>
+
+    <div class="pr-subtabs">
+      <button class="pr-subtab ${HUB.prSubTab==='diff'?'active':''}" onclick="setPrSubTab('diff')">Structured Diff &amp; Citations <span class="counter">${totalChanged}</span></button>
+      <button class="pr-subtab ${HUB.prSubTab==='conversation'?'active':''}" onclick="setPrSubTab('conversation')">Conversation &amp; Reviews <span class="counter">${(pr.reviews||[]).length}</span></button>
+    </div>
+
+    ${pr.description ? `<div class="md-body" style="margin-bottom:14px;padding:11px 13px;border:1px solid var(--border-muted);border-radius:8px;background:var(--bg)">${renderMarkdown(pr.description)}</div>` : ""}
+
+    ${HUB.prSubTab === "diff"
+      ? `${(diff.media_added||[]).length ? `<div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap">${diff.media_added.map(m=>`<span class="pill purple">📄 + MediaSet: ${esc(m.source_id)}</span>`).join("")}</div>` : ""}${diffCards}`
+      : `<div class="timeline">${timelineHtml}</div>`
+    }
+
+    ${mergeBox}
+  `;
+}
+
+async function prCheck(pid) {
+  await api(repoUrl("/proposals/" + encodeURIComponent(pid) + "/check"), { method: "POST", headers: {"Content-Type":"application/json"}, body: "{}" });
+  toast("Passive CI checks refreshed for " + pid);
+  await openRepoPR(pid);
+}
+async function prReview(pid, verdict) {
+  const body = (document.getElementById("hub-pr-comment") || {}).value || "";
+  await api(repoUrl("/proposals/" + encodeURIComponent(pid) + "/review"), {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ verdict, body }),
+  });
+  toast(`Submitted ${verdict} on ${pid}`);
+  await loadRepoPRs();
+  await openRepoPR(pid);
+}
+async function prMerge(pid) {
+  const policy = (document.getElementById("merge-policy") || {}).value || "respect_locks";
+  try {
+    await api(repoUrl("/proposals/" + encodeURIComponent(pid) + "/merge"), {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ on_conflict: policy }),
+    });
+    toast(`Merged ${pid} into main! Post-merge @trigger queued.`);
+    await refreshRepoOverview();
+    await loadRepoPRs();
+    await openRepoPR(pid);
+  } catch (err) { toast("Merge blocked: " + err.message); }
+}
+async function prClose(pid) {
+  await api(repoUrl("/proposals/" + encodeURIComponent(pid) + "/close"), {
+    method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ reason: "Closed from LedgerHub" }),
+  });
+  toast("Closed " + pid);
+  await loadRepoPRs();
+  await openRepoPR(pid);
+}
+async function simulateAgentPR() {
+  try {
+    const res = await api(repoUrl("/simulate-agent-pr"), { method: "POST", headers: {"Content-Type":"application/json"}, body: "{}" });
+    toast(`AI Agent opened ${res.proposal.id} on branch ${res.proposal.branch_name}!`);
+    HUB.prFilter = "open";
+    HUB.activePrId = res.proposal.id;
+    await refreshRepoOverview();
+    switchRepoTab("prs");
+    await openRepoPR(res.proposal.id);
+  } catch (err) { toast("Error: " + err.message); }
+}
+
+/* Issues & Audit */
+async function loadRepoConflicts() {
+  const data = await api(repoUrl("/conflicts"));
+  const c = data.contradictions || [];
+  document.getElementById("conf-list").innerHTML = c.length
+    ? c.map(x => `<pre style="margin-bottom:8px">${esc(JSON.stringify(x, null, 2))}</pre>`).join("")
+    : `<div class="muted small">Zero open contradictions on <code>main</code>.</div>`;
+  document.getElementById("audit-list").innerHTML = (data.audit || []).slice(0, 15).map(a => `
+    <div style="padding:8px 0;border-bottom:1px solid var(--border-muted)" class="small">
+      <div style="display:flex;justify-content:space-between;gap:8px">
+        <span><span class="pill blue">${esc(a.stage)}</span> <strong>${esc(a.verdict)}</strong></span>
+        <span class="muted">${esc(a.created_at)}</span>
+      </div>
+      <div class="muted" style="margin-top:3px">${esc(a.reason)}</div>
+    </div>
+  `).join("") || `<div class="muted small">No audit entries yet.</div>`;
+}
+
+/* MediaSet */
+async function loadRepoMedia() {
+  const q = (document.getElementById("media-q") || {}).value || "";
+  const data = await api(repoUrl("/media" + (q.trim() ? ("?q=" + encodeURIComponent(q.trim())) : "")));
+  let html = "";
+  if ((data.hits || []).length) {
+    html += `<div class="small" style="margin-bottom:8px"><strong>FTS5 Chunk Hits (${data.hits.length}):</strong></div>` +
+      data.hits.map(h => `<div class="diff-card" style="cursor:pointer" onclick="openMedia('${esc(h.source_id)}')"><div class="diff-row add"><div class="diff-gutter">🔎</div><div class="diff-code"><strong>${esc(h.source_id)}</strong>: ${esc((h.text||"").slice(0,130))}</div></div></div>`).join("");
+  }
+  html += (data.items || []).map(m => `
+    <div style="padding:9px 10px;border:1px solid var(--border-muted);border-radius:8px;margin-bottom:8px;cursor:pointer" onclick="openMedia('${esc(m.source_id)}')">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <strong>${esc(m.source_id)}</strong>
+        <span class="pill purple">${esc(m.mime_type)}</span>
+      </div>
+      <div class="small muted" style="margin-top:3px">${esc(m.title || "")} · ${m.size_bytes} bytes</div>
+    </div>
+  `).join("") || `<div class="muted small">No MediaSet documents stored yet.</div>`;
+  document.getElementById("media-list").innerHTML = html;
+}
+async function openMedia(sid) {
+  const data = await api(repoUrl("/media/" + encodeURIComponent(sid)));
+  const c = data.citations || {};
+  document.getElementById("media-detail").innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+      <strong>${esc(data.item.source_id)}</strong>
+      <span class="pill purple">${esc(data.item.mime_type)}</span>
+    </div>
+    <div class="small muted" style="margin-bottom:10px">Cited by <strong>${(c.entities||[]).length}</strong> entity(s) &amp; <strong>${(c.relations||[]).length}</strong> relation(s)</div>
+    ${(data.chunks || []).map(ch => `<pre style="margin-bottom:8px">[chunk #${ch.ordinal}] ${esc(ch.text)}</pre>`).join("")}
+  `;
+}
+
+/* Actions */
+async function loadRepoActions() {
+  const data = await api(repoUrl("/actions"));
+  document.getElementById("actions-queue").innerHTML = (data.pending || []).length
+    ? data.pending.map(j => `
+        <div class="flow-card">
+          <span class="pill amber">${esc(j.status)}</span>
+          <strong>${esc(j.action)}</strong>
+          <code>${esc(JSON.stringify(j.kwargs))}</code>
+          <span class="muted">attempts: ${j.attempts}/${j.max_retries}</span>
+        </div>
+      `).join("")
+    : `<div class="muted small">Outbox is clean! Merge a Pull Request to watch the deferred <code>proposal.merged</code> trigger enqueue a job.</div>`;
+  document.getElementById("actions-specs").innerHTML =
+    (data.triggers || []).map(t => `
+      <div class="flow-card">
+        <span class="pill purple">on: ${esc(t.event_pattern)}</span>
+        <span>→</span>
+        <span class="pill blue">${esc(t.action)}</span>
+        <span class="pill">${esc(t.mode)}</span>
+      </div>
+    `).join("") +
+    (data.specs || []).map(s => `
+      <div style="padding:7px 0;border-bottom:1px solid var(--border-muted)" class="small">
+        <span class="pill ${s.mode==='write'?'blue':'green'}">${esc(s.mode)}</span> <strong>${esc(s.name)}</strong> — <span class="muted">${esc(s.description || "")}</span>
+      </div>
+    `).join("");
+}
+async function drainOutbox() {
+  try {
+    const res = await api(repoUrl("/actions/drain"), { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ limit: 50, dry_run: false }) });
+    toast(`Drained outbox: ${res.succeeded} succeeded, ${res.failed} failed`);
+    await refreshRepoOverview();
+    await loadRepoActions();
+  } catch (err) { toast("Drain error: " + err.message); }
+}
+
+/* SQL */
+async function runSql() {
+  const q = document.getElementById("sql-query").value;
+  try {
+    const res = await api(repoUrl("/sql"), { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ query: q }) });
+    const rows = res.rows || [];
+    document.getElementById("sql-meta").textContent = `${rows.length} row(s)`;
+    if (!rows.length) { document.getElementById("sql-out").innerHTML = `<div class="muted small">0 rows returned.</div>`; return; }
+    const cols = Object.keys(rows[0]);
+    document.getElementById("sql-out").innerHTML = `<table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td><code>${esc(JSON.stringify(r[c]))}</code></td>`).join("")}</tr>`).join("")}</tbody></table>`;
+  } catch (err) {
+    document.getElementById("sql-out").innerHTML = `<span class="pill red">${esc(err.message)}</span>`;
+  }
+}
+
+/* Command Palette */
+function openCmdPalette() {
+  document.getElementById("cmd-modal").classList.add("open");
+  const inp = document.getElementById("cmd-input");
+  inp.value = "";
+  renderCmdList();
+  setTimeout(() => inp.focus(), 20);
+}
+function closeCmdPalette() { document.getElementById("cmd-modal").classList.remove("open"); }
+function renderCmdList() {
+  const q = ((document.getElementById("cmd-input") || {}).value || "").trim().toLowerCase();
+  const cmds = [
+    ...HUB.repos.map(r => ({ label: `Repo · ${r.slug}`, hint: `${r.counts.open_proposals} open PR`, run: () => openRepo(r.slug) })),
+    ...(HUB.activeSlug ? [
+      { label: "Tab · Pull Requests", hint: HUB.activeSlug, run: () => switchRepoTab("prs") },
+      { label: "Tab · Records & Wiki", hint: HUB.activeSlug, run: () => switchRepoTab("records") },
+      { label: "Tab · MediaSet", hint: HUB.activeSlug, run: () => switchRepoTab("media") },
+      { label: "Tab · Actions Queue", hint: HUB.activeSlug, run: () => switchRepoTab("actions") },
+      { label: "Tab · Graph Explorer", hint: HUB.activeSlug, run: () => switchRepoTab("graph") },
+      { label: "Action · Simulate AI Agent PR", hint: HUB.activeSlug, run: () => simulateAgentPR() },
+    ] : []),
+    { label: "Theme · Toggle Light / Dark Mode", hint: "Appearance", run: () => toggleTheme() },
+  ].filter(c => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
+  document.getElementById("cmd-list").innerHTML = cmds.map((c, idx) =>
+    `<div class="cmd-row" onclick="window._cmdRuns[${idx}]();closeCmdPalette()"><span>${esc(c.label)}</span><span class="small muted">${esc(c.hint)}</span></div>`
+  ).join("") || `<div class="muted small" style="padding:10px">No matches.</div>`;
+  window._cmdRuns = cmds.map(c => c.run);
+}
+window.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmdPalette(); }
+  if (e.key === "Escape") { closeCmdPalette(); closeDrawer(); }
+});
+
+showHome();
+</script>
+</body>
+</html>

@@ -241,6 +241,14 @@ class _RelationResource:
             raise NotFoundError(f"{relation_id_} was not found", code="not_found", field="id")
         return [relation_from_row(row) for row in rows]
 
+    def history(self, relation_id_: Any) -> list[Relation]:
+        """Return all stored bi-temporal revisions of a relation, newest first (matches `entities.history`)."""
+        return self.versions(relation_id_)
+
+    revisions = versions
+
+    revisions = history
+
     def list(
         self,
         *,

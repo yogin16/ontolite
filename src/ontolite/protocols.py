@@ -317,9 +317,26 @@ class SecurityContext:
 
 @runtime_checkable
 class AccessPolicy(Protocol):
-    """Optional authorization hook invoked before governed operations or filtered reads."""
+    """Optional authorization hook invoked before governed actions or filtered reads."""
 
     def authorize(self, *, action: str, context: SecurityContext, resource: Any = None) -> bool: ...
+
+
+@runtime_checkable
+class BlobStore(Protocol):
+    """Pluggable content-addressed binary storage backend for `kb.media` (SQLite, local sidecar, S3, Blobasaur, etc.)."""
+
+    name: str
+
+    def put(self, sha256: str, data: bytes, *, namespace: str = "default", created_at: str = "") -> dict[str, Any]: ...
+
+    def get(self, sha256: str, *, namespace: str = "default") -> bytes | None: ...
+
+    def exists(self, sha256: str, *, namespace: str = "default") -> bool: ...
+
+    def delete(self, sha256: str, *, namespace: str = "default") -> bool: ...
+
+    def list_keys(self, *, namespace: str = "default") -> list[str]: ...
 
 
 def model_name(client: Any) -> str | None:
@@ -342,6 +359,7 @@ __all__ = [
     "Store",
     "SecurityContext",
     "AccessPolicy",
+    "BlobStore",
     "LLMClient",
     "Embedder",
     "ChunkInput",

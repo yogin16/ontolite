@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 import unicodedata
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -234,6 +234,51 @@ def name_slug(type_name: str, name: str) -> str:
     while len(parts) > 1 and parts[-1] in _ORG_SUFFIXES:
         parts = parts[:-1]
     return "-".join(parts)
+
+
+WIKI_PAGE_TYPE = "WikiPage"
+_WIKI_SEGMENT = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+def normalize_wiki_path(path: str) -> str:
+    """Normalize and validate a POSIX-style hierarchical wiki path (no leading `/`, no `.md`, no `..`)."""
+    if not isinstance(path, str):
+        raise ValidationError("wiki path must be a string", code="invalid_path", field="path")
+    raw = path.strip().replace("\\", "/")
+    while raw.startswith("/"):
+        raw = raw[1:]
+    while raw.endswith("/"):
+        raw = raw[:-1]
+    if raw.lower().endswith(".md"):
+        raw = raw[:-3]
+    if not raw:
+        raise ValidationError("wiki path cannot be empty", code="invalid_path", field="path")
+    parts: list[str] = []
+    for seg in raw.split("/"):
+        s = seg.strip()
+        if not s:
+            continue
+        if s in {".", ".."} or ".." in s:
+            raise ValidationError(f"invalid wiki path segment {seg!r}", code="invalid_path", field="path")
+        cleaned = re.sub(r"\s+", "-", s).lower()
+        if not _WIKI_SEGMENT.fullmatch(cleaned):
+            raise ValidationError(
+                f"invalid wiki path {path!r}; segments must contain letters, digits, '.', '_', or '-'",
+                code="invalid_path",
+                field="path",
+            )
+        parts.append(cleaned)
+    if not parts:
+        raise ValidationError("wiki path cannot be empty", code="invalid_path", field="path")
+    return "/".join(parts)
+
+
+def wiki_page_id(path: str) -> str:
+    """Return a deterministic, collision-free canonical entity ID for a virtual wiki path."""
+    norm = normalize_wiki_path(path)
+    leaf = slug(norm)[:48] or "page"
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:8]
+    return f"wikipage:{leaf}-{digest}"
 
 
 def entity_id(type_name: str, name: str) -> str:
@@ -768,6 +813,317 @@ class OrphanReport:
     direction: str
     unlinked: list[str] = field(default_factory=list)
     inactive_linked: list[str] = field(default_factory=list)
+
+
+@dataclass
+class BranchConflict:
+    kind: str  # "pinned_field" | "certified_relation" | "concurrent_entity_edit"
+    target_id: str
+    field: str | None = None
+    base_value: Any = None
+    branch_value: Any = None
+    locked_by: str | None = None
+    message: str = ""
+
+
+@dataclass
+class BranchDiff:
+    branch_name: str
+    base_time: str
+    entities_created: list[str] = field(default_factory=list)
+    entities_revised: dict[str, list[str]] = field(default_factory=dict)
+    relations_created: list[str] = field(default_factory=list)
+    relations_retired: list[str] = field(default_factory=list)
+    preferences_created: list[str] = field(default_factory=list)
+    decisions_created: list[str] = field(default_factory=list)
+    comments_created: list[str] = field(default_factory=list)
+    conflicts: list[BranchConflict] = field(default_factory=list)
+
+
+@dataclass
+class PromoteResult:
+    branch_name: str
+    dry_run: bool
+    applied: bool
+    on_conflict: str
+    entities_created: int = 0
+    entities_updated: int = 0
+    relations_created: int = 0
+    relations_retired: int = 0
+    preferences_created: int = 0
+    decisions_created: int = 0
+    comments_created: int = 0
+    skipped_locks: list[BranchConflict] = field(default_factory=list)
+    skipped_conflicts: list[BranchConflict] = field(default_factory=list)
+    checkpoint: str | None = None
+
+
+@dataclass
+class BranchRef:
+    """Registry entry for a staging branch tracked on its parent KB."""
+
+    name: str
+    slug: str
+    path: str
+    created_at: str
+    base_time: str
+    created_by: str | None = None
+    exists: bool = True
+
+
+@dataclass
+class ProposalCheck:
+    """Single passive check outcome run against a staging branch proposal."""
+
+    name: str
+    status: str  # "pass" | "warn" | "fail"
+    summary: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ProposalCheckReport:
+    """Aggregated check report returned by `kb.proposals.check()`."""
+
+    proposal_id: str
+    branch_name: str
+    passed: bool
+    checked_at: str
+    checks: list[ProposalCheck] = field(default_factory=list)
+    diff: BranchDiff | None = None
+
+
+@dataclass
+class ProposalReview:
+    """Review verdict or inline field/entity comment attached to a Proposal."""
+
+    id: str
+    proposal_id: str
+    verdict: str  # "approve" | "request_changes" | "comment"
+    body: str
+    by: str
+    created_at: str
+    target_id: str | None = None
+    field: str | None = None
+
+
+@dataclass
+class ChangeProposal:
+    """Pull-request-style change proposal backed by a staging branch and stored in `ol_meta`."""
+
+    id: str
+    number: int
+    title: str
+    description: str
+    branch_name: str
+    branch_path: str
+    status: str  # "open" | "merged" | "closed"
+    author: str
+    created_at: str
+    updated_at: str
+    reviewers: list[str] = field(default_factory=list)
+    labels: list[str] = field(default_factory=list)
+    reviews: list[ProposalReview] = field(default_factory=list)
+    last_check: dict[str, Any] | None = None
+    merged_at: str | None = None
+    merged_by: str | None = None
+    merge_checkpoint: str | None = None
+    merge_result: dict[str, Any] | None = None
+    merged_diff: dict[str, Any] | None = None
+    closed_at: str | None = None
+    closed_by: str | None = None
+
+    @property
+    def approvals(self) -> list[str]:
+        """Return reviewers whose latest non-comment verdict is `approve`."""
+        latest: dict[str, str] = {}
+        for rev in self.reviews:
+            if rev.verdict in ("approve", "request_changes"):
+                latest[rev.by] = rev.verdict
+        return sorted(actor for actor, v in latest.items() if v == "approve")
+
+    @property
+    def changes_requested_by(self) -> list[str]:
+        """Return reviewers whose latest non-comment verdict is `request_changes`."""
+        latest: dict[str, str] = {}
+        for rev in self.reviews:
+            if rev.verdict in ("approve", "request_changes"):
+                latest[rev.by] = rev.verdict
+        return sorted(actor for actor, v in latest.items() if v == "request_changes")
+
+
+@dataclass
+class ProposalMergeResult:
+    """Outcome of `kb.proposals.merge()`."""
+
+    proposal: ChangeProposal
+    promote: PromoteResult
+    checks: ProposalCheckReport | None = None
+
+
+class _MappingRecordMixin:
+    """Allow typed result dataclasses to support dict-style indexing (`res['context']`, `key in res`)."""
+
+    def _as_map(self) -> dict[str, Any]:
+        return {
+            f.name: getattr(self, f.name)
+            for f in fields(self)  # type: ignore[arg-type]
+            if not (f.name in {"comments", "diff"} and getattr(self, f.name) is None)
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        data = self._as_map()
+        if key in data:
+            return data[key]
+        raise KeyError(key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._as_map().get(key, default)
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and key in self._as_map()
+
+    def keys(self):
+        return self._as_map().keys()
+
+    def values(self):
+        return self._as_map().values()
+
+    def items(self):
+        return self._as_map().items()
+
+    def __iter__(self):
+        return iter(self._as_map())
+
+
+@dataclass
+class BriefResult(_MappingRecordMixin):
+    topic: str | None
+    detail: str
+    preset: Any
+    context: str
+    entities: list[Any] = field(default_factory=list)
+    relations: list[Any] = field(default_factory=list)
+    preferences: list[Any] = field(default_factory=list)
+    decisions: list[Any] = field(default_factory=list)
+    open_contradictions: list[Any] = field(default_factory=list)
+    comments: dict[str, list[Any]] | None = None
+    diff: Diff | None = None
+
+
+@dataclass
+class RecallResult(_MappingRecordMixin):
+    question: str
+    detail: str
+    answerable: str
+    answer_report: AnswerReport
+    context: str
+    truncated: bool = False
+    entities: list[Any] = field(default_factory=list)
+    relations: list[Any] = field(default_factory=list)
+    comments: dict[str, list[Any]] | None = None
+
+
+@dataclass
+class WikiPage:
+    id: str
+    path: str
+    title: str
+    body: str
+    summary: str = ""
+    folder: str = ""
+    tags: list[str] = field(default_factory=list)
+    links: list[str] = field(default_factory=list)
+    resolved_links: list[str] = field(default_factory=list)
+    citations: list[str] = field(default_factory=list)
+    revision: int = 1
+    pinned: bool = False
+    pinned_by: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+    warnings: list[Warning] = field(default_factory=list)
+
+
+@dataclass
+class WikiEntry:
+    path: str
+    kind: str  # "dir" | "page"
+    title: str | None = None
+    summary: str | None = None
+    updated_at: str | None = None
+    pinned: bool = False
+
+
+@dataclass
+class WikiHit:
+    path: str
+    id: str
+    title: str
+    snippet: str
+    line: int | None = None
+    score: float = 0.0
+    kind: str = "page"  # "page" | "entity" | "session"
+
+
+@dataclass(frozen=True)
+class MediaRef:
+    """Lightweight serializable pointer to an immutable versioned media item stored in `kb.media`."""
+
+    source_id: str
+    version_id: str
+    sha256: str
+    mime_type: str
+    size_bytes: int
+    storage: str = "sqlite"
+    uri: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "version_id": self.version_id,
+            "sha256": self.sha256,
+            "mime_type": self.mime_type,
+            "size_bytes": self.size_bytes,
+            "storage": self.storage,
+            "uri": self.uri,
+        }
+
+
+@dataclass
+class MediaItem:
+    """First-class versioned unstructured document/media item backed by `ol_source_version` + `BlobStore`."""
+
+    source_id: str
+    version_id: str
+    title: str
+    mime_type: str
+    sha256: str
+    size_bytes: int
+    stored_bytes: int
+    encoding: str = "identity"
+    storage: str = "sqlite"
+    uri: str | None = None
+    filename: str | None = None
+    text: str = ""
+    metadata: dict[str, Any] = field(default_factory=dict)
+    event_time: str | None = None
+    created_at: str = ""
+    replaced_at: str | None = None
+    chunk_count: int = 0
+    ref: MediaRef | None = None
+
+
+@dataclass
+class MediaChunk:
+    """Ordered text chunk of a `MediaItem` stored in `ol_chunk` and indexed in `ol_chunk_fts`."""
+
+    id: str
+    source_id: str
+    version_id: str
+    ordinal: int
+    text: str
+    search_text: str | None = None
+    score: float | None = None
 
 
 Clock = Callable[[], Any]

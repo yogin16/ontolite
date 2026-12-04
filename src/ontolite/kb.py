@@ -28,27 +28,49 @@ from .resources import (
     _ContradictionResource,
     _DecisionResource,
     _EntityResource,
+    _ExportResource,
     _InsertResource,
     _MaintenanceResource,
+    _MediaResource,
     _MetaResource,
     _PreferenceResource,
     _RelationResource,
     _SchemaResource,
+    _TemporalMediaView,
+    _TemporalWikiView,
     _UsageResource,
+    _WikiResource,
 )
+from .branching import (
+    Branch,
+    ScenarioHandle,
+    _BranchResource,
+    _ProposalResource,
+    create_branch,
+    detailed_branch_diff,
+    diff_branch,
+    promote_branch,
+)
+from .actions import Actions, BoundActions
+from .views import _ViewResource
 from .db import Database, chunked
 from .events import Event, EventBus
+from .export_md import export_markdown as _export_markdown
 from .presets import apply_preset, load_preset
 from .filters import compile_where, props_match
 from .hygiene import diff, readiness
 from .models import (
     AnswerReport,
+    BranchDiff,
+    BriefResult,
     Checkpoint,
     ConflictError,
     Decision,
     Entity,
     Neighborhood,
     Preference,
+    PromoteResult,
+    RecallResult,
     Relation,
     Retrieval,
     ValidationError,
@@ -157,6 +179,8 @@ class KB:
         answerability: Any = None,
         survivorship: Any = None,
         vector_cache: bool = False,
+        blob_store: Any = None,
+        actions: Any = None,
         clock: Any = None,
     ):
         if schema_mode not in {"warn", "strict", "off"}:
@@ -253,6 +277,19 @@ class KB:
         self.audit = _AuditResource(self)
         self.usage = _UsageResource(self)
         self.meta = _MetaResource(self)
+        self.views = _ViewResource(self)
+        self.export = _ExportResource(self)
+        self.branches = _BranchResource(self)
+        self.proposals = _ProposalResource(self)
+        self.media = _MediaResource(self, blob_store=blob_store)
+        self.wiki = _WikiResource(self)
+        if actions is None:
+            self._actions_registry: Actions = Actions()
+        elif isinstance(actions, Actions):
+            self._actions_registry = actions
+        else:
+            self._actions_registry = Actions.from_functions(actions)
+        self.actions: BoundActions = self._actions_registry.attach(self)
         if preset is not None:
             apply_preset(self, preset)
         if schema is not None:
@@ -809,7 +846,9 @@ class KB:
         relation_where: dict[str, Any] | None = None,
         depth: int | None = None,
         k: int | None = None,
-        budget_tokens: int = 1500,
+        budget_tokens: int | None = None,
+        max_tokens: int | None = None,
+        detail: str | None = None,
         as_of: Any = None,
         known_at: Any = None,
         min_confidence: float = 0.0,
@@ -822,8 +861,27 @@ class KB:
         seeds: Any = None,
         traversal: Any = None,
         reranker: Any = None,
+        ontology_grounding: bool = False,
+        grounding: bool | None = None,
     ) -> Retrieval:
         """Retrieve relevant entities, relations, and a token-budgeted context string for `query`."""
+        if detail is not None and detail not in {"compact", "summary", "full"}:
+            raise ValidationError(
+                f"invalid detail {detail!r}; expected 'compact', 'summary', or 'full'",
+                code="invalid_argument",
+                field="detail",
+            )
+        default_budget = 400 if detail == "compact" else (3000 if detail == "full" else 1500)
+        eff_budget = (
+            int(max_tokens)
+            if max_tokens is not None
+            else (int(budget_tokens) if budget_tokens is not None else default_budget)
+        )
+        eff_grounding = (
+            bool(grounding)
+            if grounding is not None
+            else (bool(ontology_grounding) or detail == "full")
+        )
         return retrieve(
             self,
             query,
@@ -836,7 +894,7 @@ class KB:
             relation_where=relation_where,
             depth=depth,
             k=k,
-            budget_tokens=budget_tokens,
+            budget_tokens=eff_budget,
             as_of=as_of,
             known_at=known_at,
             min_confidence=min_confidence,
@@ -849,6 +907,7 @@ class KB:
             seeds=seeds,
             traversal=traversal,
             reranker=reranker,
+            ontology_grounding=eff_grounding,
         )
 
     def check_answerable(
@@ -886,23 +945,75 @@ class KB:
         *,
         since: str | None = None,
         limit: int = 8,
-    ) -> dict[str, Any]:
-        """Return a one-shot task briefing with retrieved context, active preferences, decisions, and open conflicts."""
+        detail: str = "summary",
+        max_tokens: int | None = None,
+        grounding: bool | None = None,
+    ) -> BriefResult:
+        """Return a typed `BriefResult` with progressive disclosure (`detail`: `'compact'`, `'summary'`, or `'full'`)."""
+        if detail not in {"compact", "summary", "full"}:
+            raise ValidationError(
+                f"invalid detail {detail!r}; expected 'compact', 'summary', or 'full'",
+                code="invalid_argument",
+                field="detail",
+            )
         lim = max(1, int(limit or 8))
-        retrieval = self.retrieve(topic, k=lim) if topic else None
-        out: dict[str, Any] = {
-            "topic": topic,
-            "preset": self.meta.get("preset"),
-            "context": retrieval.context if retrieval is not None else "",
-            "entities": retrieval.subgraph.entities if retrieval is not None else [],
-            "relations": retrieval.subgraph.relations if retrieval is not None else [],
-            "preferences": self.preferences.list(limit=lim).items,
-            "decisions": self.decisions.list(limit=lim).items,
-            "open_contradictions": self.contradictions.list(),
-        }
-        if since:
-            out["diff"] = self.diff(since)
-        return out
+        default_tok = 400 if detail == "compact" else (3000 if detail == "full" else 1500)
+        budget_tok = int(max_tokens) if max_tokens is not None else default_tok
+        eff_grounding = bool(grounding) if grounding is not None else (detail == "full")
+        retrieval = (
+            self.retrieve(
+                topic,
+                k=lim,
+                max_tokens=budget_tok,
+                grounding=eff_grounding,
+            )
+            if topic
+            else None
+        )
+        raw_entities = retrieval.subgraph.entities if retrieval is not None else []
+        raw_relations = retrieval.subgraph.relations if retrieval is not None else []
+        prefs = self.preferences.list(limit=lim).items
+        decs = self.decisions.list(limit=lim).items
+        context = retrieval.context if retrieval is not None else ""
+        if detail == "compact":
+            entities_out: list[Any] = [{"id": e.id, "type": e.type, "name": e.name} for e in raw_entities]
+            relations_out: list[Any] = [
+                {"id": r.id, "type": r.type, "from_entity": r.from_entity, "to_entity": r.to_entity}
+                for r in raw_relations
+            ]
+            prefs_out: list[Any] = [{"id": p.id, "key": p.key, "value": p.value} for p in prefs]
+            decs_out: list[Any] = [{"id": d.id, "title": d.title, "summary": d.summary} for d in decs]
+        else:
+            entities_out = list(raw_entities)
+            relations_out = list(raw_relations)
+            prefs_out = list(prefs)
+            decs_out = list(decs)
+        comments_map: dict[str, list[Any]] | None = None
+        if detail == "full" and raw_entities:
+            extra_lines: list[str] = []
+            comments_map = {}
+            for ent in raw_entities[:lim]:
+                ent_comments = self.comments.list(entity_id_=ent.id, limit=5).items
+                if ent_comments:
+                    comments_map[ent.id] = ent_comments
+                    for c in ent_comments:
+                        extra_lines.append(f"- [{ent.name}] ({c.by or 'reviewer'}): {c.body}")
+            if extra_lines:
+                context = (context + "\n\n## Review comments\n" + "\n".join(extra_lines)).strip()
+        diff_res = self.diff(since) if since else None
+        return BriefResult(
+            topic=topic,
+            detail=detail,
+            preset=self.meta.get("preset"),
+            context=context,
+            entities=entities_out,
+            relations=relations_out,
+            preferences=prefs_out,
+            decisions=decs_out,
+            open_contradictions=self.contradictions.list(),
+            comments=comments_map,
+            diff=diff_res,
+        )
 
     def recall(
         self,
@@ -914,9 +1025,32 @@ class KB:
         domain: str | None = None,
         depth: int = 2,
         k: int = 8,
-        budget_chars: int = 4000,
-    ) -> dict[str, Any]:
-        """Retrieve citation-backed context and answerability verdict sized to `budget_chars`."""
+        budget_chars: int | None = None,
+        max_tokens: int | None = None,
+        detail: str = "summary",
+        ontology_grounding: bool = False,
+        grounding: bool | None = None,
+    ) -> RecallResult:
+        """Return a typed `RecallResult` with citation-backed context and answerability verdict."""
+        if detail not in {"compact", "summary", "full"}:
+            raise ValidationError(
+                f"invalid detail {detail!r}; expected 'compact', 'summary', or 'full'",
+                code="invalid_argument",
+                field="detail",
+            )
+        default_tok = 400 if detail == "compact" else (3000 if detail == "full" else 1500)
+        budget_tok = int(max_tokens) if max_tokens is not None else default_tok
+        default_chars = 1200 if detail == "compact" else (12000 if detail == "full" else 4000)
+        budget = (
+            int(budget_chars)
+            if budget_chars is not None
+            else (int(max_tokens) * 4 if max_tokens is not None else default_chars)
+        )
+        eff_grounding = (
+            bool(grounding)
+            if grounding is not None
+            else (bool(ontology_grounding) or detail == "full")
+        )
         ret = self.retrieve(
             question,
             as_of=as_of,
@@ -925,23 +1059,47 @@ class KB:
             domain=domain,
             depth=depth,
             k=k,
+            max_tokens=budget_tok,
+            grounding=eff_grounding,
         )
         ans = self.check_answerable(question, as_of=as_of, known_at=known_at)
         context = ret.context or ""
-        budget = int(budget_chars) if budget_chars is not None else 4000
+        comments_map: dict[str, list[Any]] | None = {} if detail == "full" else None
+        if detail == "full":
+            comment_lines: list[str] = []
+            for ent in ret.subgraph.entities[: max(1, int(k or 8))]:
+                ent_comments = self.comments.list(entity_id_=ent.id, limit=5).items
+                if ent_comments:
+                    assert comments_map is not None
+                    comments_map[ent.id] = ent_comments
+                    for c in ent_comments:
+                        comment_lines.append(f"- [{ent.name}] ({c.by or 'reviewer'}): {c.body}")
+            if comment_lines:
+                context = (context + "\n\n## Review comments\n" + "\n".join(comment_lines)).strip()
         truncated = False
         if budget > 0 and len(context) > budget:
             context = context[: max(0, budget - 3)].rstrip() + "..."
             truncated = True
-        return {
-            "question": question,
-            "answerable": ans.verdict,
-            "answer_report": ans,
-            "context": context,
-            "truncated": truncated,
-            "entities": ret.subgraph.entities,
-            "relations": ret.subgraph.relations,
-        }
+        if detail == "compact":
+            entities_out: list[Any] = [{"id": e.id, "type": e.type, "name": e.name} for e in ret.subgraph.entities]
+            relations_out: list[Any] = [
+                {"id": r.id, "type": r.type, "from_entity": r.from_entity, "to_entity": r.to_entity}
+                for r in ret.subgraph.relations
+            ]
+        else:
+            entities_out = list(ret.subgraph.entities)
+            relations_out = list(ret.subgraph.relations)
+        return RecallResult(
+            question=question,
+            detail=detail,
+            answerable=ans.verdict,
+            answer_report=ans,
+            context=context,
+            truncated=truncated,
+            entities=entities_out,
+            relations=relations_out,
+            comments=comments_map,
+        )
 
     def remember(
         self,
@@ -1114,6 +1272,47 @@ class KB:
             diff=movement,
             snapshot_path=saved_snapshot,
         )
+
+    def at(self, as_of: Any = None, known_at: Any = None) -> TemporalKB:
+        """Return a read-only bi-temporal view of this KB pinned to `(as_of, known_at)`."""
+        as_of_n = _time(as_of, "as_of") if as_of is not None else None
+        known_n = _time(known_at, "known_at") if known_at is not None else None
+        return TemporalKB(self, as_of=as_of_n, known_at=known_n)
+
+    def scenario(self, name: str = "scenario") -> ScenarioHandle:
+        """Open an ephemeral what-if SQLite clone that discards cleanly on context exit."""
+        return ScenarioHandle(self, name=name)
+
+    def branch(self, name: str, *, path: str | os.PathLike[str] | None = None) -> KB:
+        """Create a short-lived staging branch SQLite file cloned from this KB."""
+        return create_branch(self, name, path=path)
+
+    def diff_branch(self, branch: KB | str | os.PathLike[str]) -> BranchDiff:
+        """Compute a semantic diff and lock/conflict report between a staging branch and this KB."""
+        return diff_branch(self, branch)
+
+    def promote(
+        self,
+        branch: KB | str | os.PathLike[str],
+        *,
+        on_conflict: str = "raise",
+        dry_run: bool = False,
+        actor: str = "promote",
+    ) -> PromoteResult:
+        """Atomically promote changes from a staging branch into this KB while honoring pins and certifications."""
+        return promote_branch(self, branch, on_conflict=on_conflict, dry_run=dry_run, actor=actor)
+
+    def export_markdown(
+        self,
+        dest_dir: str | os.PathLike[str],
+        *,
+        body_prop: str | None = None,
+        types: list[str] | None = None,
+        clean: bool = True,
+        layout: str = "flat",
+    ) -> dict[str, Any]:
+        """Export a strictly one-way Obsidian-compatible Markdown wiki or 3-layer Brain workspace into `dest_dir`."""
+        return _export_markdown(self, dest_dir, body_prop=body_prop, types=types, clean=clean, layout=layout)
 
     def sql(self, statement: str, params: list | tuple | None = None) -> list[dict]:
         """Run a read-only SQL `SELECT` against materialized namespace views via SQLite's authorizer."""
@@ -2498,3 +2697,135 @@ class KB:
             """,
             (self.namespace, evidence_id, kind, target_id, source_id, version_id, chunk_id, quote, confidence, when),
         )
+
+
+def _readonly_error(op: str) -> ValidationError:
+    return ValidationError(
+        f"cannot call '{op}' on a read-only temporal view (`kb.at(...)`)",
+        code="read_only",
+        field="temporal_view",
+    )
+
+
+class _TemporalEntityView:
+    """Read-only entity facade pinned to `(as_of, known_at)`."""
+
+    def __init__(self, kb: KB, *, as_of: str | None, known_at: str | None) -> None:
+        self._kb = kb
+        self._as_of = as_of
+        self._known_at = known_at
+
+    def get(self, entity_id_: Any) -> Entity | None:
+        return self._kb.entities.get(entity_id_, as_of=self._as_of, known_at=self._known_at)
+
+    def history(self, entity_id_: Any) -> list[Entity]:
+        return self._kb.entities.history(entity_id_)
+
+    versions = history
+
+    def of(self, type_name: Any, *, include_subtypes: bool = False):
+        return self._kb.entities.of(
+            type_name,
+            include_subtypes=include_subtypes,
+            as_of=self._as_of,
+            known_at=self._known_at,
+        )
+
+    def implementing(self, interface_name: Any):
+        return self._kb.entities.implementing(
+            interface_name,
+            as_of=self._as_of,
+            known_at=self._known_at,
+        )
+
+    def create(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("entities.create")
+
+    def update(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("entities.update")
+
+    def delete(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("entities.delete")
+
+
+class _TemporalRelationView:
+    """Read-only relation facade pinned to `(as_of, known_at)`."""
+
+    def __init__(self, kb: KB, *, as_of: str | None, known_at: str | None) -> None:
+        self._kb = kb
+        self._as_of = as_of
+        self._known_at = known_at
+
+    def get(self, relation_id_: Any) -> Relation | None:
+        return self._kb.relations.get(relation_id_, as_of=self._as_of, known_at=self._known_at)
+
+    def history(self, relation_id_: Any) -> list[Relation]:
+        return self._kb.relations.history(relation_id_)
+
+    versions = history
+    revisions = history
+
+    def list(self, **kwargs: Any):
+        kwargs.setdefault("as_of", self._as_of)
+        kwargs.setdefault("known_at", self._known_at)
+        return self._kb.relations.list(**kwargs)
+
+    def create(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("relations.create")
+
+    def update(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("relations.update")
+
+    def delete(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("relations.delete")
+
+
+class TemporalKB:
+    """Read-only bi-temporal snapshot view returned by `kb.at(as_of=..., known_at=...)`."""
+
+    def __init__(self, kb: KB, *, as_of: str | None = None, known_at: str | None = None) -> None:
+        self._kb = kb
+        self.as_of = as_of
+        self.known_at = known_at
+        self.namespace = kb.namespace
+        self.entities = _TemporalEntityView(kb, as_of=as_of, known_at=known_at)
+        self.relations = _TemporalRelationView(kb, as_of=as_of, known_at=known_at)
+        self.views = _ViewResource(kb, as_of=as_of, known_at=known_at)
+        self.media = _TemporalMediaView(kb, as_of=as_of, known_at=known_at)
+        self.wiki = _TemporalWikiView(kb, as_of=as_of, known_at=known_at)
+
+    def at(self, as_of: Any = None, known_at: Any = None) -> TemporalKB:
+        return TemporalKB(
+            self._kb,
+            as_of=_time(as_of, "as_of") if as_of is not None else self.as_of,
+            known_at=_time(known_at, "known_at") if known_at is not None else self.known_at,
+        )
+
+    def neighborhood(self, entity_id_: Any, *, relation_types: list[str] | None = None) -> Neighborhood:
+        return self._kb.neighborhood(
+            entity_id_,
+            as_of=self.as_of,
+            known_at=self.known_at,
+            relation_types=relation_types,
+        )
+
+    def retrieve(self, query: str, **kwargs: Any) -> Retrieval:
+        kwargs.setdefault("as_of", self.as_of)
+        kwargs.setdefault("known_at", self.known_at)
+        return self._kb.retrieve(query, **kwargs)
+
+    def recall(self, question: str, **kwargs: Any) -> RecallResult:
+        kwargs.setdefault("as_of", self.as_of)
+        kwargs.setdefault("known_at", self.known_at)
+        return self._kb.recall(question, **kwargs)
+
+    def check_answerable(self, question: str, **kwargs: Any) -> AnswerReport:
+        kwargs.setdefault("as_of", self.as_of)
+        kwargs.setdefault("known_at", self.known_at)
+        return self._kb.check_answerable(question, **kwargs)
+
+    def remember(self, *args: Any, **kwargs: Any):
+        raise _readonly_error("remember")
+
+    def batch(self):
+        raise _readonly_error("batch")

@@ -1,6 +1,6 @@
 """End-to-end Compliance Ops & Continuous Controls Monitoring LedgerService on `ontolite`.
 
-Follows `docs/MODELING_GUIDELINES.md`:
+Follows `docs/guides/modeling-schema.md`:
 - Normalized multi-framework crosswalk: `Control -[:MAPS_TO (M:N)]-> FrameworkRequirement -[:PART_OF_REGULATION (N:1)]-> Regulation`
   (no denormalized `framework` / `framework_ref` strings inside `Control`)
 - Normalized Evidence actor provenance: `Evidence -[:COLLECTED_BY (N:1)]-> Owner` and
@@ -231,7 +231,7 @@ COMPLIANCE_SCHEMA = Schema.from_models(
 
 
 class ComplianceLedgerService:
-    """Domain service backed by `ontolite.Service` (Schema + Views + Events + Ops + Maintenance)."""
+    """Domain service backed by `ontolite.Service` (Schema + Views + Events + Actions + Maintenance)."""
 
     def __init__(self, db_path: Path, *, program: str = "soc2_2026", clock: Any = None):
         self.program = program
@@ -580,7 +580,7 @@ class ComplianceLedgerService:
         idempotency_key: str | None = None,
     ):
         """Governed `@service.write` auditor/CCO review of `Evidence` (atomic + audited + idempotent)."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "review_evidence",
             self.kb,
             evidence_ref=evidence_ref,
@@ -656,7 +656,7 @@ class ComplianceLedgerService:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Governed `@service.write`: verify approver authority, mint `EXC-001`, pin status, certify links, and log decision."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "approve_waiver",
             self.kb,
             control_ref=control_ref,
@@ -772,7 +772,7 @@ class ComplianceLedgerService:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Governed `@service.write`: record a backdated finding without erasing prior close history."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "record_retroactive_finding",
             self.kb,
             control_ref=control_ref,

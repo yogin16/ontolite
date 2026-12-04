@@ -12,7 +12,7 @@ from typing import Any
 import ontolite
 from ontolite.console import serve as serve_console
 from ontolite.models import OntoliteError, ValidationError, plain
-from ontolite.viz import export_graph_html
+from ontolite.viz import export_graph_html, extract_graph, render_dot, render_mermaid
 from ontolite.presets import (
     apply_preset,
     list_presets,
@@ -254,6 +254,16 @@ def main(argv: list[str] | None = None) -> int:
         return _init(argv[1:])
     if argv and argv[0] == "console":
         return _console(argv[1:])
+    if argv and argv[0] == "export":
+        return _export_cli(argv[1:])
+    if argv and argv[0] == "branch":
+        return _branch_cli(argv[1:])
+    if argv and argv[0] == "pr":
+        return _pr_cli(argv[1:])
+    if argv and argv[0] == "wiki":
+        return _wiki_cli(argv[1:])
+    if argv and argv[0] == "media":
+        return _media_cli(argv[1:])
     parser = argparse.ArgumentParser(prog="ontolite")
     parser.add_argument("db")
     _add_tier_args(parser)
@@ -405,6 +415,65 @@ def main(argv: list[str] | None = None) -> int:
     export_html.add_argument("--type", dest="type_name", default=None)
     export_html.add_argument("--title", default=None)
     export_html.add_argument("--limit", type=int, default=80)
+
+    export_graph = sub.add_parser("export-graph")
+    export_graph.add_argument("dest")
+    export_graph.add_argument("--format", choices=["html", "mermaid", "dot"], default="html")
+    export_graph.add_argument("--center", default=None)
+    export_graph.add_argument("--depth", type=int, default=2)
+    export_graph.add_argument("--type", dest="type_name", default=None)
+    export_graph.add_argument("--title", default=None)
+    export_graph.add_argument("--limit", type=int, default=80)
+
+    export_wiki = sub.add_parser("export-wiki")
+    export_wiki.add_argument("dest")
+    export_wiki.add_argument("--body-prop", dest="body_prop", default=None)
+    export_wiki.add_argument("--type", dest="types", action="append", default=None)
+    export_wiki.add_argument("--layout", choices=["flat", "brain"], default="flat")
+    export_wiki.add_argument("--no-clean", dest="no_clean", action="store_true")
+
+    branch = sub.add_parser("branch")
+    branch_sub = branch.add_subparsers(dest="kind", required=True)
+    b_create = branch_sub.add_parser("create")
+    b_create.add_argument("dest")
+    b_create.add_argument("--name", default=None)
+    b_list = branch_sub.add_parser("list")
+    b_list.add_argument("--include-missing", dest="include_missing", action="store_true")
+    b_del = branch_sub.add_parser("delete")
+    b_del.add_argument("name")
+    b_del.add_argument("--keep-file", dest="keep_file", action="store_true")
+    b_diff = branch_sub.add_parser("diff")
+    b_diff.add_argument("branch_db")
+    b_promote = branch_sub.add_parser("promote")
+    b_promote.add_argument("branch_db")
+    b_promote.add_argument("--on-conflict", dest="on_conflict", choices=["raise", "respect_locks", "prefer_main"], default="raise")
+    b_promote.add_argument("--dry-run", dest="dry_run", action="store_true")
+    b_promote.add_argument("--by", "--actor", dest="actor", default="promote")
+
+    exp_grp = sub.add_parser("export")
+    exp_sub = exp_grp.add_subparsers(dest="kind", required=True)
+    exp_g = exp_sub.add_parser("graph")
+    exp_g.add_argument("dest")
+    exp_g.add_argument("--format", choices=["html", "mermaid", "dot"], default="html")
+    exp_g.add_argument("--title", default=None)
+    exp_g.add_argument("--center", default=None)
+    exp_g.add_argument("--depth", type=int, default=2)
+    exp_g.add_argument("--type", dest="type_name", default=None)
+    exp_g.add_argument("--limit", type=int, default=80)
+    exp_w = exp_sub.add_parser("wiki")
+    exp_w.add_argument("dest")
+    exp_w.add_argument("--body-prop", dest="body_prop", default=None)
+    exp_w.add_argument("--type", dest="types", action="append", default=None)
+    exp_w.add_argument("--layout", choices=["flat", "brain"], default="flat")
+    exp_w.add_argument("--no-clean", dest="no_clean", action="store_true")
+    exp_s = exp_sub.add_parser("snapshot")
+    exp_s.add_argument("dest")
+    exp_s.add_argument("--include-audit", dest="include_audit", action="store_true")
+
+    wiki_grp = sub.add_parser("wiki")
+    wiki_sub = wiki_grp.add_subparsers(dest="kind", required=True)
+    _add_wiki_subparsers(wiki_sub, include_db=False)
+
     diff = sub.add_parser("diff")
     diff.add_argument("--since", required=True)
     diff.add_argument("--until")
@@ -435,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if getattr(args, "group", None) == "retrieve":
         sys.stdout.write(payload.context + "\n")
+    elif isinstance(payload, str):
+        sys.stdout.write(payload if payload.endswith("\n") else payload + "\n")
     else:
         sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
     return 0
@@ -561,6 +632,78 @@ def _run(kb, args):
             limit=args.limit,
         )
         return {"html": saved}
+    if args.group == "export-graph":
+        fmt = args.format
+        if fmt == "html":
+            saved = export_graph_html(
+                kb,
+                args.dest,
+                title=args.title,
+                center_id=args.center,
+                depth=args.depth,
+                type_name=args.type_name,
+                limit=args.limit,
+            )
+            return {"format": "html", "path": saved}
+        graph = extract_graph(
+            kb,
+            center_id=args.center,
+            depth=args.depth,
+            type_name=args.type_name,
+            limit=args.limit,
+        )
+        rendered = render_mermaid(graph) if fmt == "mermaid" else render_dot(graph)
+        dest_path = Path(args.dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_text(rendered, encoding="utf-8")
+        return {"format": fmt, "path": str(dest_path)}
+    if args.group == "export-wiki" or (args.group == "export" and args.kind == "wiki"):
+        return kb.export.wiki(
+            args.dest,
+            body_prop=args.body_prop,
+            types=args.types,
+            clean=not args.no_clean,
+            layout=getattr(args, "layout", "flat"),
+        )
+    if args.group == "wiki":
+        return _run_wiki(kb, args)
+    if args.group == "export" and args.kind == "graph":
+        saved = kb.export.graph(
+            args.dest,
+            format=args.format,
+            center_id=args.center,
+            depth=args.depth,
+            type_name=args.type_name,
+            limit=args.limit,
+            title=args.title,
+        )
+        return {"format": args.format, "path": saved}
+    if args.group == "export" and args.kind == "snapshot":
+        snap = kb.export.snapshot(include_audit=args.include_audit)
+        dest_path = Path(args.dest)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        dest_path.write_text(json.dumps(plain(snap), indent=2), encoding="utf-8")
+        return {"snapshot": str(dest_path)}
+    if args.group == "branch" and args.kind == "create":
+        bname = args.name or Path(args.dest).stem
+        bkb = kb.branch(bname, path=args.dest)
+        try:
+            return {"branch": bname, "path": str(args.dest)}
+        finally:
+            bkb.close()
+    if args.group == "branch" and args.kind == "list":
+        return kb.branches.list(include_missing=bool(getattr(args, "include_missing", False)))
+    if args.group == "branch" and args.kind == "delete":
+        return {"deleted": kb.branches.delete(args.name, delete_file=not bool(getattr(args, "keep_file", False)))}
+    if args.group == "branch" and args.kind == "diff":
+        return kb.diff_branch(args.branch_db)
+    if args.group == "branch" and args.kind == "promote":
+        return kb.promote(
+            args.branch_db,
+            on_conflict=args.on_conflict,
+            dry_run=args.dry_run,
+            actor=args.actor,
+        )
     if args.group == "diff":
         return kb.diff(args.since, args.until)
     if args.group == "review":
@@ -583,9 +726,472 @@ def _run(kb, args):
     raise OntoliteError("unknown command", code="unknown_command")
 
 
+def _export_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite export")
+    sub = parser.add_subparsers(dest="kind", required=True)
+
+    g = sub.add_parser("graph")
+    g.add_argument("db")
+    g.add_argument("dest")
+    _add_tier_args(g)
+    g.add_argument("--format", choices=["html", "mermaid", "dot"], default="html")
+    g.add_argument("--title", default=None)
+    g.add_argument("--center", default=None)
+    g.add_argument("--depth", type=int, default=2)
+    g.add_argument("--type", dest="type_name", default=None)
+    g.add_argument("--limit", type=int, default=80)
+
+    w = sub.add_parser("wiki")
+    w.add_argument("db")
+    w.add_argument("dest")
+    _add_tier_args(w)
+    w.add_argument("--body-prop", dest="body_prop", default=None)
+    w.add_argument("--type", dest="types", action="append", default=None)
+    w.add_argument("--layout", choices=["flat", "brain"], default="flat")
+    w.add_argument("--no-clean", dest="no_clean", action="store_true")
+
+    s = sub.add_parser("snapshot")
+    s.add_argument("db")
+    s.add_argument("dest")
+    _add_tier_args(s)
+    s.add_argument("--include-audit", dest="include_audit", action="store_true")
+
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+    args.group = "export"
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            payload = _run(kb, args)
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
+    return 0
+
+
+def _branch_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite branch")
+    sub = parser.add_subparsers(dest="kind", required=True)
+
+    c = sub.add_parser("create")
+    c.add_argument("db")
+    c.add_argument("dest")
+    _add_tier_args(c)
+    c.add_argument("--name", default=None)
+
+    bl = sub.add_parser("list")
+    bl.add_argument("db")
+    _add_tier_args(bl)
+    bl.add_argument("--include-missing", dest="include_missing", action="store_true")
+
+    bd = sub.add_parser("delete")
+    bd.add_argument("db")
+    bd.add_argument("name")
+    _add_tier_args(bd)
+    bd.add_argument("--keep-file", dest="keep_file", action="store_true")
+
+    d = sub.add_parser("diff")
+    d.add_argument("db")
+    d.add_argument("branch_db")
+    _add_tier_args(d)
+
+    p = sub.add_parser("promote")
+    p.add_argument("db")
+    p.add_argument("branch_db")
+    _add_tier_args(p)
+    p.add_argument("--on-conflict", dest="on_conflict", choices=["raise", "respect_locks", "prefer_main"], default="raise")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true")
+    p.add_argument("--by", "--actor", dest="actor", default="promote")
+
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+    args.group = "branch"
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            payload = _run(kb, args)
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
+    return 0
+
+
+def _pr_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite pr")
+    sub = parser.add_subparsers(dest="kind", required=True)
+
+    p_open = sub.add_parser("open")
+    p_open.add_argument("db")
+    p_open.add_argument("branch")
+    _add_tier_args(p_open)
+    p_open.add_argument("--title", required=True)
+    p_open.add_argument("--description", default="")
+    p_open.add_argument("--author", default="user")
+    p_open.add_argument("--reviewer", dest="reviewers", action="append", default=None)
+    p_open.add_argument("--label", dest="labels", action="append", default=None)
+
+    p_list = sub.add_parser("list")
+    p_list.add_argument("db")
+    _add_tier_args(p_list)
+    p_list.add_argument("--status", choices=["open", "merged", "closed"], default=None)
+    p_list.add_argument("--author", default=None)
+    p_list.add_argument("--label", default=None)
+    p_list.add_argument("--limit", type=int, default=100)
+
+    p_get = sub.add_parser("get")
+    p_get.add_argument("db")
+    p_get.add_argument("proposal_id")
+    _add_tier_args(p_get)
+
+    p_diff = sub.add_parser("diff")
+    p_diff.add_argument("db")
+    p_diff.add_argument("proposal_id")
+    _add_tier_args(p_diff)
+    p_diff.add_argument("--detailed", action="store_true")
+
+    p_check = sub.add_parser("check")
+    p_check.add_argument("db")
+    p_check.add_argument("proposal_id")
+    _add_tier_args(p_check)
+    p_check.add_argument("--fail-on-locks", dest="fail_on_locks", action="store_true")
+
+    p_rev = sub.add_parser("review")
+    p_rev.add_argument("db")
+    p_rev.add_argument("proposal_id")
+    _add_tier_args(p_rev)
+    p_rev.add_argument("--verdict", choices=["approve", "request_changes", "comment"], default="comment")
+    p_rev.add_argument("--body", default="")
+    p_rev.add_argument("--by", "--actor", dest="by", default="reviewer")
+    p_rev.add_argument("--target", dest="target_id", default=None)
+    p_rev.add_argument("--field", default=None)
+
+    p_merge = sub.add_parser("merge")
+    p_merge.add_argument("db")
+    p_merge.add_argument("proposal_id")
+    _add_tier_args(p_merge)
+    p_merge.add_argument(
+        "--on-conflict",
+        dest="on_conflict",
+        choices=["raise", "respect_locks", "prefer_main"],
+        default="respect_locks",
+    )
+    p_merge.add_argument("--by", "--actor", dest="by", default="maintainer")
+    p_merge.add_argument("--require-approvals", dest="require_approvals", type=int, default=0)
+    p_merge.add_argument("--no-checks", dest="no_checks", action="store_true")
+    p_merge.add_argument("--dry-run", dest="dry_run", action="store_true")
+    p_merge.add_argument("--discard-branch", dest="discard_branch", action="store_true")
+
+    p_close = sub.add_parser("close")
+    p_close.add_argument("db")
+    p_close.add_argument("proposal_id")
+    _add_tier_args(p_close)
+    p_close.add_argument("--by", "--actor", dest="by", default="maintainer")
+    p_close.add_argument("--reason", default="")
+    p_close.add_argument("--discard-branch", dest="discard_branch", action="store_true")
+
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            if args.kind == "open":
+                payload: Any = kb.proposals.open(
+                    args.branch,
+                    title=args.title,
+                    description=args.description,
+                    author=args.author,
+                    reviewers=args.reviewers,
+                    labels=args.labels,
+                )
+            elif args.kind == "list":
+                payload = kb.proposals.list(
+                    status=args.status,
+                    author=args.author,
+                    label=args.label,
+                    limit=args.limit,
+                )
+            elif args.kind == "get":
+                payload = kb.proposals.get(args.proposal_id)
+            elif args.kind == "diff":
+                payload = (
+                    kb.proposals.detailed_diff(args.proposal_id)
+                    if args.detailed
+                    else kb.proposals.diff(args.proposal_id)
+                )
+            elif args.kind == "check":
+                payload = kb.proposals.check(args.proposal_id, fail_on_locks=args.fail_on_locks)
+            elif args.kind == "review":
+                payload = kb.proposals.review(
+                    args.proposal_id,
+                    verdict=args.verdict,
+                    body=args.body,
+                    by=args.by,
+                    target_id=args.target_id,
+                    field=args.field,
+                )
+            elif args.kind == "merge":
+                payload = kb.proposals.merge(
+                    args.proposal_id,
+                    on_conflict=args.on_conflict,
+                    by=args.by,
+                    require_approvals=args.require_approvals,
+                    run_checks=not args.no_checks,
+                    dry_run=args.dry_run,
+                    discard_branch=args.discard_branch,
+                )
+            elif args.kind == "close":
+                payload = kb.proposals.close(
+                    args.proposal_id,
+                    by=args.by,
+                    reason=args.reason,
+                    discard_branch=args.discard_branch,
+                )
+            else:
+                raise OntoliteError(f"unknown pr subcommand {args.kind!r}", code="unknown_command")
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
+    return 0
+
+
+def _add_wiki_subparsers(sub: Any, *, include_db: bool) -> None:
+    def _add_db_and_tiers(p: argparse.ArgumentParser) -> None:
+        if include_db:
+            p.add_argument("db")
+            _add_tier_args(p)
+
+    p_ls = sub.add_parser("ls")
+    _add_db_and_tiers(p_ls)
+    p_ls.add_argument("prefix", nargs="?", default="")
+    p_ls.add_argument("-r", "--recursive", action="store_true")
+    p_ls.add_argument("--as-of", dest="as_of", default=None)
+    p_ls.add_argument("--known-at", dest="known_at", default=None)
+
+    p_read = sub.add_parser("read")
+    _add_db_and_tiers(p_read)
+    p_read.add_argument("path")
+    p_read.add_argument("--as-of", dest="as_of", default=None)
+    p_read.add_argument("--known-at", dest="known_at", default=None)
+
+    p_write = sub.add_parser("write")
+    _add_db_and_tiers(p_write)
+    p_write.add_argument("path")
+    p_write.add_argument("--body", default=None)
+    p_write.add_argument("--file", dest="body_file", default=None)
+    p_write.add_argument("--title", default=None)
+    p_write.add_argument("--summary", default=None)
+    p_write.add_argument("--tag", dest="tags", action="append", default=None)
+    p_write.add_argument("--source", default=None)
+    p_write.add_argument("--override-pins", dest="override_pins", action="store_true")
+
+    p_grep = sub.add_parser("grep")
+    _add_db_and_tiers(p_grep)
+    p_grep.add_argument("query")
+    p_grep.add_argument("--prefix", default="")
+    p_grep.add_argument("--regex", action="store_true")
+    p_grep.add_argument("--include-entities", dest="include_entities", action="store_true")
+    p_grep.add_argument("--include-sessions", dest="include_sessions", action="store_true")
+    p_grep.add_argument("--limit", type=int, default=20)
+
+    p_idx = sub.add_parser("index")
+    _add_db_and_tiers(p_idx)
+    p_idx.add_argument("--format", choices=["markdown", "dict"], default="markdown")
+    p_idx.add_argument("--max-pages", dest="max_pages", type=int, default=100)
+
+    p_hist = sub.add_parser("history")
+    _add_db_and_tiers(p_hist)
+    p_hist.add_argument("path")
+
+    p_bl = sub.add_parser("backlinks")
+    _add_db_and_tiers(p_bl)
+    p_bl.add_argument("path")
+
+    p_pin = sub.add_parser("pin")
+    _add_db_and_tiers(p_pin)
+    p_pin.add_argument("path")
+    p_pin.add_argument("--by", required=True)
+
+    p_unpin = sub.add_parser("unpin")
+    _add_db_and_tiers(p_unpin)
+    p_unpin.add_argument("path")
+
+    p_mat = sub.add_parser("materialize")
+    _add_db_and_tiers(p_mat)
+    p_mat.add_argument("dest")
+    p_mat.add_argument("--layout", choices=["brain", "flat"], default="brain")
+    p_mat.add_argument("--body-prop", dest="body_prop", default=None)
+    p_mat.add_argument("--type", dest="types", action="append", default=None)
+    p_mat.add_argument("--no-clean", dest="no_clean", action="store_true")
+
+
+def _run_wiki(kb: Any, args: argparse.Namespace) -> Any:
+    if args.kind == "ls":
+        return kb.wiki.ls(args.prefix, recursive=args.recursive, as_of=args.as_of, known_at=args.known_at)
+    if args.kind == "read":
+        return kb.wiki.read(args.path, as_of=args.as_of, known_at=args.known_at)
+    if args.kind == "write":
+        body = args.body
+        if body is None and args.body_file:
+            body = Path(args.body_file).read_text(encoding="utf-8")
+        if body is None:
+            raise ValidationError("wiki write requires --body or --file", code="missing_field", field="body")
+        return kb.wiki.write(
+            args.path,
+            body,
+            title=args.title,
+            summary=args.summary,
+            tags=args.tags,
+            source=args.source,
+            override_pins=args.override_pins,
+        )
+    if args.kind == "grep":
+        return kb.wiki.grep(
+            args.query,
+            prefix=args.prefix,
+            regex=args.regex,
+            include_entities=args.include_entities,
+            include_sessions=args.include_sessions,
+            limit=args.limit,
+        )
+    if args.kind == "index":
+        return kb.wiki.index(format=args.format, max_pages=args.max_pages)
+    if args.kind == "history":
+        return kb.wiki.history(args.path)
+    if args.kind == "backlinks":
+        return kb.wiki.backlinks(args.path)
+    if args.kind == "pin":
+        return kb.wiki.pin(args.path, by=args.by)
+    if args.kind == "unpin":
+        return kb.wiki.unpin(args.path)
+    if args.kind == "materialize":
+        return kb.wiki.materialize(
+            args.dest,
+            layout=args.layout,
+            body_prop=args.body_prop,
+            types=args.types,
+            clean=not args.no_clean,
+        )
+    raise OntoliteError(f"unknown wiki subcommand {args.kind!r}", code="unknown_command")
+
+
+def _wiki_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite wiki")
+    sub = parser.add_subparsers(dest="kind", required=True)
+    _add_wiki_subparsers(sub, include_db=True)
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+    args.group = "wiki"
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            payload = _run_wiki(kb, args)
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    if isinstance(payload, str):
+        sys.stdout.write(payload if payload.endswith("\n") else payload + "\n")
+    else:
+        sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
+    return 0
+
+
+def _media_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ontolite media")
+    sub = parser.add_subparsers(dest="kind", required=True)
+
+    def _add_db_and_tiers(p: argparse.ArgumentParser) -> None:
+        p.add_argument("db")
+        _add_tier_args(p)
+
+    p_put = sub.add_parser("put")
+    _add_db_and_tiers(p_put)
+    p_put.add_argument("source_id")
+    p_put.add_argument("--file", dest="file_path", default=None)
+    p_put.add_argument("--text", default=None)
+    p_put.add_argument("--uri", default=None)
+    p_put.add_argument("--mime-type", dest="mime_type", default=None)
+    p_put.add_argument("--title", default=None)
+    p_put.add_argument("--extract", action="store_true")
+
+    p_get = sub.add_parser("get")
+    _add_db_and_tiers(p_get)
+    p_get.add_argument("source_id")
+    p_get.add_argument("--version-id", dest="version_id", default=None)
+    p_get.add_argument("--as-of", dest="as_of", default=None)
+
+    p_list = sub.add_parser("list")
+    _add_db_and_tiers(p_list)
+    p_list.add_argument("--mime-type", dest="mime_type", default=None)
+    p_list.add_argument("--prefix", default=None)
+    p_list.add_argument("--limit", type=int, default=50)
+
+    p_search = sub.add_parser("search")
+    _add_db_and_tiers(p_search)
+    p_search.add_argument("query")
+    p_search.add_argument("--mime-type", dest="mime_type", default=None)
+    p_search.add_argument("--limit", type=int, default=20)
+
+    p_cites = sub.add_parser("citations")
+    _add_db_and_tiers(p_cites)
+    p_cites.add_argument("source_id")
+
+    p_stats = sub.add_parser("stats")
+    _add_db_and_tiers(p_stats)
+
+    p_gc = sub.add_parser("gc")
+    _add_db_and_tiers(p_gc)
+    p_gc.add_argument("--apply", action="store_true")
+    p_gc.add_argument("--include-replaced", dest="include_replaced", action="store_true")
+
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if exc.code is not None else 2
+    try:
+        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+            if args.kind == "put":
+                payload: Any = kb.media.put(
+                    args.source_id,
+                    path=args.file_path,
+                    text=args.text,
+                    uri=args.uri,
+                    mime_type=args.mime_type,
+                    title=args.title,
+                    extract=args.extract,
+                )
+            elif args.kind == "get":
+                payload = kb.media.get(args.source_id, version_id=args.version_id, as_of=args.as_of)
+            elif args.kind == "list":
+                payload = kb.media.list(mime_type=args.mime_type, prefix=args.prefix, limit=args.limit)
+            elif args.kind == "search":
+                payload = kb.media.search(args.query, mime_type=args.mime_type, limit=args.limit)
+            elif args.kind == "citations":
+                payload = kb.media.citations(args.source_id)
+            elif args.kind == "stats":
+                payload = kb.media.stats()
+            elif args.kind == "gc":
+                payload = kb.media.gc(dry_run=not args.apply, include_replaced=args.include_replaced)
+            else:
+                raise OntoliteError(f"unknown media subcommand {args.kind!r}", code="unknown_command")
+    except OntoliteError as exc:
+        sys.stderr.write(json.dumps({"code": exc.code, "message": str(exc)}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps(plain(payload), indent=2) + "\n")
+    return 0
+
+
 def _mcp(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="ontolite mcp")
-    parser.add_argument("--db", required=True)
+    parser.add_argument("db_pos", nargs="?", default=None, help="Path to SQLite knowledge base file")
+    parser.add_argument("--db", dest="db_opt", default=None)
     _add_tier_args(parser)
     parser.add_argument("--toolset", choices=sorted(TOOLSETS), default="full")
     parser.add_argument("--read-only", dest="read_only", action="store_true")
@@ -596,8 +1202,12 @@ def _mcp(argv: list[str]) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code) if exc.code is not None else 2
+    db_path = args.db_opt or args.db_pos
+    if not db_path:
+        sys.stderr.write(json.dumps({"code": "missing_db", "message": "mcp requires <db> or --db <db>"}) + "\n")
+        return 2
     try:
-        with ontolite.open(args.db, **_open_kwargs(args)) as kb:
+        with ontolite.open(db_path, **_open_kwargs(args)) as kb:
             serve(
                 kb,
                 read_only=args.read_only,

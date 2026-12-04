@@ -293,6 +293,17 @@ CREATE TABLE IF NOT EXISTS ol_entity_revision (
 CREATE INDEX IF NOT EXISTS ol_entity_rev_current ON ol_entity_revision(namespace, id, is_current);
 CREATE INDEX IF NOT EXISTS ol_entity_rev_created ON ol_entity_revision(namespace, created_at);
 
+CREATE TABLE IF NOT EXISTS ol_media_blob (
+    namespace TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    encoding TEXT NOT NULL DEFAULT 'zlib',
+    size_bytes INTEGER NOT NULL,
+    stored_bytes INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (namespace, sha256)
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS ol_entity_fts USING fts5(
     entity_id UNINDEXED,
     namespace UNINDEXED,
@@ -368,7 +379,7 @@ class Database:
             )
             """
         )
-        self.conn.execute("PRAGMA user_version=5")
+        self.conn.execute("PRAGMA user_version=6")
         self.install_views()
 
     def close(self) -> None:

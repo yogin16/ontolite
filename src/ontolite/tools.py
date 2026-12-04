@@ -27,20 +27,43 @@ AGENT_TOOLS = frozenset(
         "entity_list",
         "diff",
         "contradictions_list",
+        "wiki_index",
+        "wiki_ls",
+        "wiki_read",
+        "wiki_grep",
+        "wiki_write",
+        "media_list",
+        "media_get",
+        "media_search",
+        "media_citations",
+        "branch_list",
+        "proposal_list",
+        "proposal_get",
+        "proposal_diff",
+        "proposal_check",
+        "proposal_open",
     }
 )
-_CERTIFY_TOOLS = frozenset({"certify", "entity_pin", "entity_unpin"})
-_DELETE_TOOLS = frozenset({"entity_delete", "relation_delete", "maintenance_prune"})
+_CERTIFY_TOOLS = frozenset({"certify", "entity_pin", "entity_unpin", "wiki_pin", "wiki_unpin"})
+_DELETE_TOOLS = frozenset({"entity_delete", "relation_delete", "maintenance_prune", "wiki_delete", "media_delete"})
 
 _MCP_INSTRUCTIONS = (
-    "OntoLite is a bi-temporal SQLite knowledge base and ontology ledger. "
-    "Call `brief` or `recall` before making decisions or code changes to load active preferences, "
-    "prior decisions, and relevant facts. Store durable findings with `remember` (kind='fact', 'decision', "
+    "OntoLite is a bi-temporal SQLite knowledge base, ontology ledger, and virtual wiki. "
+    "Read `ontolite://index` (or call `wiki_index` / `brief` / `recall`) before making decisions or code changes "
+    "to load the knowledge map, active preferences, prior decisions, and relevant facts. Navigate living Markdown "
+    "pages with `wiki_ls`, `wiki_read`, `wiki_grep`, and `wiki_write` (which automatically syncs `[[wikilinks]]` "
+    "and `[cite:source]` evidence). Store durable findings with `remember` (kind='fact', 'decision', "
     "'preference', 'note', or 'text'). Call `schema_inspect` to discover entity/relation types and SQL views "
     "before calling `sql_query`. Never attempt to override human-certified (`certified_by`) relations or pinned fields."
 )
 
 _MCP_RESOURCES = (
+    {
+        "uri": "ontolite://index",
+        "name": "Knowledge Map Index",
+        "description": "Compact L0 Markdown map of wiki pages, entity types, notes, and raw sessions for prompt prefill.",
+        "mimeType": "text/markdown",
+    },
     {
         "uri": "ontolite://schema",
         "name": "Ontology Schema",
@@ -352,6 +375,8 @@ class ToolRegistry:
                 args["actor"] = actor
             if "by" in param_map and not args.get("by"):
                 args["by"] = actor
+            if "author" in param_map and not args.get("author"):
+                args["author"] = actor
             if "source" in param_map and not args.get("source"):
                 args["source"] = actor
 
@@ -490,6 +515,7 @@ def _tool_retrieve(
     seeds: Annotated[Optional[str], StageMode("seeds")] = None,
     traversal: Annotated[Optional[str], StageMode("traversal")] = None,
     reranker: Annotated[Optional[str], StageMode("reranker")] = None,
+    ontology_grounding: Optional[bool] = None,
 ) -> Any:
     """Tiered retrieval: query planning, seeding, graph walk, and reranking."""
     return kb.retrieve(
@@ -512,6 +538,7 @@ def _tool_retrieve(
         seeds=seeds,
         traversal=traversal,
         reranker=reranker,
+        ontology_grounding=bool(ontology_grounding),
     )
 
 
@@ -1093,9 +1120,10 @@ def _tool_brief(
     topic: Optional[str] = None,
     since: Optional[str] = None,
     limit: Optional[int] = None,
+    detail: Annotated[str, EnumValues(("compact", "summary", "full"))] = "summary",
 ) -> Any:
-    """One-shot task briefing combining retrieved context, active preferences, recent decisions, and open conflicts."""
-    return kb.brief(topic=topic, since=since, limit=limit or 8)
+    """One-shot task briefing with progressive disclosure (`compact`, `summary`, or `full`)."""
+    return kb.brief(topic=topic, since=since, limit=limit or 8, detail=detail or "summary")
 
 
 @default_registry.tool("recall", read_only=True)
@@ -1109,8 +1137,10 @@ def _tool_recall(
     depth: Optional[int] = None,
     k: Optional[int] = None,
     budget_chars: Optional[int] = None,
+    detail: Annotated[str, EnumValues(("compact", "summary", "full"))] = "summary",
+    ontology_grounding: Optional[bool] = None,
 ) -> Any:
-    """Retrieve citation-backed context and answerability status sized to a character budget."""
+    """Retrieve citation-backed context and answerability status sized to a character budget and disclosure level."""
     return kb.recall(
         question,
         as_of=as_of,
@@ -1119,7 +1149,9 @@ def _tool_recall(
         domain=domain,
         depth=depth if depth is not None else 2,
         k=k if k is not None else 8,
-        budget_chars=budget_chars if budget_chars is not None else 4000,
+        budget_chars=budget_chars,
+        detail=detail or "summary",
+        ontology_grounding=bool(ontology_grounding),
     )
 
 
@@ -1167,6 +1199,348 @@ def _tool_remember(
         actor=actor,
         by=by,
         event_time=event_time,
+    )
+
+
+@default_registry.tool("wiki_index", read_only=True)
+def _tool_wiki_index(
+    kb: Any,
+    format: Annotated[str, EnumValues(("markdown", "dict"))] = "markdown",
+    max_pages: Optional[int] = None,
+    include_notes: Optional[bool] = None,
+    include_sessions: Optional[bool] = None,
+) -> Any:
+    """Return the compact L0 Knowledge Map of wiki pages, entity types, notes, and raw sessions."""
+    return kb.wiki.index(
+        format=format or "markdown",
+        max_pages=100 if max_pages is None else max_pages,
+        include_notes=True if include_notes is None else bool(include_notes),
+        include_sessions=True if include_sessions is None else bool(include_sessions),
+    )
+
+
+@default_registry.tool("wiki_ls", read_only=True)
+def _tool_wiki_ls(
+    kb: Any,
+    prefix: Optional[str] = None,
+    recursive: Optional[bool] = None,
+    as_of: Optional[str] = None,
+    known_at: Optional[str] = None,
+) -> Any:
+    """List virtual wiki directories and pages under `prefix`."""
+    return kb.wiki.ls(
+        prefix or "",
+        recursive=bool(recursive),
+        as_of=as_of,
+        known_at=known_at,
+    )
+
+
+@default_registry.tool("wiki_read", read_only=True)
+def _tool_wiki_read(
+    kb: Any,
+    path: str,
+    as_of: Optional[str] = None,
+    known_at: Optional[str] = None,
+) -> Any:
+    """Read a virtual wiki page by path, optionally at historical `(as_of, known_at)`."""
+    return kb.wiki.read(path, as_of=as_of, known_at=known_at)
+
+
+@default_registry.tool("wiki_grep", read_only=True)
+def _tool_wiki_grep(
+    kb: Any,
+    query: str,
+    prefix: Optional[str] = None,
+    regex: Optional[bool] = None,
+    include_entities: Optional[bool] = None,
+    include_sessions: Optional[bool] = None,
+    limit: Optional[int] = None,
+    as_of: Optional[str] = None,
+    known_at: Optional[str] = None,
+) -> Any:
+    """Search virtual wiki pages (and optionally entities and raw sessions) with line numbers and snippets."""
+    return kb.wiki.grep(
+        query,
+        prefix=prefix or "",
+        regex=bool(regex),
+        include_entities=bool(include_entities),
+        include_sessions=bool(include_sessions),
+        limit=20 if limit is None else limit,
+        as_of=as_of,
+        known_at=known_at,
+    )
+
+
+@default_registry.tool("wiki_write", read_only=False)
+def _tool_wiki_write(
+    kb: Any,
+    path: str,
+    body: str,
+    title: Optional[str] = None,
+    summary: Optional[str] = None,
+    tags: Optional[list[str]] = None,
+    source: Optional[str] = None,
+    event_time: Optional[str] = None,
+    override_pins: Optional[bool] = None,
+) -> Any:
+    """Create or update a versioned virtual wiki page, auto-syncing `[[wikilinks]]` and `[cite:]` evidence."""
+    return kb.wiki.write(
+        path,
+        body,
+        title=title,
+        summary=summary,
+        tags=tags,
+        source=source,
+        event_time=event_time,
+        override_pins=bool(override_pins),
+    )
+
+
+@default_registry.tool("wiki_history", read_only=True)
+def _tool_wiki_history(kb: Any, path: str) -> Any:
+    """Return all bi-temporal revisions of a virtual wiki page, newest first."""
+    return kb.wiki.history(path)
+
+
+@default_registry.tool("wiki_backlinks", read_only=True)
+def _tool_wiki_backlinks(
+    kb: Any,
+    path_or_id: str,
+    as_of: Optional[str] = None,
+    known_at: Optional[str] = None,
+) -> Any:
+    """Return all active wiki pages linking to `path_or_id` via `[[wikilinks]]`."""
+    return kb.wiki.backlinks(path_or_id, as_of=as_of, known_at=known_at)
+
+
+@default_registry.tool("wiki_pin", read_only=False)
+def _tool_wiki_pin(
+    kb: Any,
+    path: str,
+    by: str,
+    fields: Optional[list[str]] = None,
+) -> Any:
+    """Pin a wiki page's body (or specified fields) against automated overwrites."""
+    return kb.wiki.pin(path, by=by, fields=fields)
+
+
+@default_registry.tool("wiki_unpin", read_only=False)
+def _tool_wiki_unpin(
+    kb: Any,
+    path: str,
+    fields: Optional[list[str]] = None,
+) -> Any:
+    """Remove human pin locks from a wiki page."""
+    return kb.wiki.unpin(path, fields=fields)
+
+
+@default_registry.tool("wiki_delete", read_only=False)
+def _tool_wiki_delete(kb: Any, path: str) -> Any:
+    """Archive a virtual wiki page and retire its uncertified outgoing links."""
+    kb.wiki.delete(path)
+    return {"deleted": path}
+
+
+@default_registry.tool("media_list", read_only=True)
+def _tool_media_list(
+    kb: Any,
+    mime_type: Optional[str] = None,
+    prefix: Optional[str] = None,
+    include_replaced: Optional[bool] = None,
+    limit: Optional[int] = None,
+) -> Any:
+    """List stored unstructured media items (`MediaItem`) in `kb.media`."""
+    return kb.media.list(
+        mime_type=mime_type,
+        prefix=prefix,
+        include_replaced=bool(include_replaced),
+        limit=50 if limit is None else limit,
+    )
+
+
+@default_registry.tool("media_get", read_only=True)
+def _tool_media_get(
+    kb: Any,
+    source_id: str,
+    version_id: Optional[str] = None,
+    as_of: Optional[str] = None,
+) -> Any:
+    """Read metadata and indexed text of a versioned `MediaItem` by `source_id`."""
+    return kb.media.get(source_id, version_id=version_id, as_of=as_of)
+
+
+@default_registry.tool("media_search", read_only=True)
+def _tool_media_search(
+    kb: Any,
+    query: str,
+    mime_type: Optional[str] = None,
+    limit: Optional[int] = None,
+) -> Any:
+    """Full-text FTS5 BM25 search across active `MediaItem` chunks."""
+    return kb.media.search(query, mime_type=mime_type, limit=20 if limit is None else limit)
+
+
+@default_registry.tool("media_citations", read_only=True)
+def _tool_media_citations(kb: Any, source_id: str) -> Any:
+    """Return all typed entities, relations, and evidence rows grounded in `source_id`."""
+    return kb.media.citations(source_id)
+
+
+@default_registry.tool("media_attach", read_only=False)
+def _tool_media_attach(
+    kb: Any,
+    target: str,
+    source_id: str,
+    target_kind: Optional[str] = None,
+    version_id: Optional[str] = None,
+    chunk_id: Optional[str] = None,
+    quote: Optional[str] = None,
+    confidence: Optional[float] = None,
+) -> Any:
+    """Attach a stored `MediaItem` (and optional chunk/quote) as `ol_evidence` on an entity or relation."""
+    return kb.media.attach(
+        target,
+        source_id,
+        target_kind=target_kind,
+        version_id=version_id,
+        chunk_id=chunk_id,
+        quote=quote,
+        confidence=1.0 if confidence is None else confidence,
+    )
+
+
+@default_registry.tool("media_delete", read_only=False)
+def _tool_media_delete(kb: Any, source_id: str) -> Any:
+    """Non-destructively retire active version(s) of a `MediaItem`."""
+    return kb.media.delete(source_id)
+
+
+@default_registry.tool("branch_list", read_only=True)
+def _tool_branch_list(kb: Any, include_missing: Optional[bool] = None) -> Any:
+    """List staging branches registered on this knowledge base."""
+    return kb.branches.list(include_missing=bool(include_missing))
+
+
+@default_registry.tool("proposal_list", read_only=True)
+def _tool_proposal_list(
+    kb: Any,
+    status: Optional[str] = None,
+    author: Optional[str] = None,
+    label: Optional[str] = None,
+    limit: Optional[int] = None,
+) -> Any:
+    """List pull-request-style change proposals (`open`, `merged`, or `closed`)."""
+    return kb.proposals.list(
+        status=status,
+        author=author,
+        label=label,
+        limit=50 if limit is None else limit,
+    )
+
+
+@default_registry.tool("proposal_get", read_only=True)
+def _tool_proposal_get(kb: Any, proposal_id: str) -> Any:
+    """Fetch a change proposal by ID (e.g. `'pr:1'`)."""
+    return kb.proposals.get(proposal_id)
+
+
+@default_registry.tool("proposal_diff", read_only=True)
+def _tool_proposal_diff(
+    kb: Any,
+    proposal_id: str,
+    detailed: Optional[bool] = None,
+) -> Any:
+    """Return structured field/relation diffs, lock warnings, and citations for a proposal (`detailed=True` by default)."""
+    return kb.proposals.diff(proposal_id, detailed=True if detailed is None else bool(detailed))
+
+
+@default_registry.tool("proposal_check", read_only=True)
+def _tool_proposal_check(kb: Any, proposal_id: str, fail_on_locks: Optional[bool] = None) -> Any:
+    """Run passive checks (`schema_lint`, `readiness`, `lock_conflicts`, `concurrent_edits`) on a proposal."""
+    return kb.proposals.check(proposal_id, fail_on_locks=bool(fail_on_locks))
+
+
+@default_registry.tool("proposal_open", read_only=False)
+def _tool_proposal_open(
+    kb: Any,
+    branch: str,
+    title: str,
+    description: Optional[str] = None,
+    author: Optional[str] = None,
+    reviewers: Optional[list[str]] = None,
+    labels: Optional[list[str]] = None,
+) -> Any:
+    """Open a new change proposal (pull request) from a staging branch."""
+    return kb.proposals.open(
+        branch,
+        title=title,
+        description=description or "",
+        author=author or "agent",
+        reviewers=reviewers,
+        labels=labels,
+    )
+
+
+@default_registry.tool("proposal_review", read_only=False)
+def _tool_proposal_review(
+    kb: Any,
+    proposal_id: str,
+    verdict: Optional[str] = None,
+    body: Optional[str] = None,
+    by: Optional[str] = None,
+    actor: Optional[str] = None,
+    target_id: Optional[str] = None,
+    field: Optional[str] = None,
+) -> Any:
+    """Submit an approval, change request, or inline comment on a proposal."""
+    return kb.proposals.review(
+        proposal_id,
+        verdict=verdict or "comment",
+        body=body or "",
+        by=by or actor or "reviewer",
+        target_id=target_id,
+        field=field,
+    )
+
+
+@default_registry.tool("proposal_merge", read_only=False)
+def _tool_proposal_merge(
+    kb: Any,
+    proposal_id: str,
+    on_conflict: Optional[str] = None,
+    by: Optional[str] = None,
+    actor: Optional[str] = None,
+    require_approvals: Optional[int] = None,
+    dry_run: Optional[bool] = None,
+    discard_branch: Optional[bool] = None,
+) -> Any:
+    """Merge an open proposal atomically into `main` while honoring human pins and certifications."""
+    return kb.proposals.merge(
+        proposal_id,
+        on_conflict=on_conflict or "respect_locks",
+        by=by or actor or "maintainer",
+        require_approvals=0 if require_approvals is None else require_approvals,
+        dry_run=bool(dry_run),
+        discard_branch=bool(discard_branch),
+    )
+
+
+@default_registry.tool("proposal_close", read_only=False)
+def _tool_proposal_close(
+    kb: Any,
+    proposal_id: str,
+    by: Optional[str] = None,
+    actor: Optional[str] = None,
+    reason: Optional[str] = None,
+    discard_branch: Optional[bool] = None,
+) -> Any:
+    """Close an open proposal without merging."""
+    return kb.proposals.close(
+        proposal_id,
+        by=by or actor or "maintainer",
+        reason=reason or "",
+        discard_branch=bool(discard_branch),
     )
 
 
@@ -1227,6 +1601,17 @@ def handle(
 
 
 def _read_resource(kb: Any, uri: str) -> dict[str, Any]:
+    if uri == "ontolite://index":
+        text = str(kb.wiki.index(format="markdown"))
+        return {
+            "contents": [
+                {
+                    "uri": uri,
+                    "mimeType": "text/markdown",
+                    "text": text,
+                }
+            ]
+        }
     if uri == "ontolite://schema":
         payload = _schema_summary(kb)
     elif uri == "ontolite://preferences":
@@ -1310,7 +1695,7 @@ def _dispatch(
             result: Any = {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "ontolite", "version": "0.2.0"},
+                "serverInfo": {"name": "ontolite", "version": "0.3.0"},
                 "instructions": _MCP_INSTRUCTIONS,
             }
         elif method == "tools/list":

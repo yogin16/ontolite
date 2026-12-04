@@ -441,6 +441,8 @@
   <button class="tab-btn" data-tab="graph">Graph Explorer <span class="tab-badge" id="badge-graph">0</span></button>
   <button class="tab-btn" data-tab="chronology">Chronology <span class="tab-badge" id="badge-chron">0</span></button>
   <button class="tab-btn" data-tab="entities">Entities &amp; Time Travel <span class="tab-badge" id="badge-ent">0</span></button>
+  <button class="tab-btn" data-tab="proposals">Proposals (PRs) <span class="tab-badge" id="badge-prs">0</span></button>
+  <button class="tab-btn" data-tab="content">Wiki &amp; Media <span class="tab-badge" id="badge-content">0</span></button>
   <button class="tab-btn" data-tab="conflicts">Conflicts &amp; Audit <span class="tab-badge" id="badge-conf">0</span></button>
   <button class="tab-btn" data-tab="sql">SQL Workbench <span class="tab-badge" id="badge-views">0</span></button>
   <button class="tab-btn" data-tab="memory">Memory <span class="tab-badge" id="badge-mem">0</span></button>
@@ -626,6 +628,51 @@
       <div class="card-bd" id="mem-comments"></div>
     </div>
   </section>
+
+  <!-- PROPOSALS (PRs) -->
+  <section id="view-proposals" class="view">
+    <div class="grid-2" style="grid-template-columns: 340px 1fr; align-items: start;">
+      <div class="card">
+        <div class="card-hd">
+          <h2>Change Proposals</h2>
+          <div style="display:flex;gap:4px">
+            <button type="button" class="sm" data-pr-filter="open" id="pr-filter-open">Open</button>
+            <button type="button" class="sm" data-pr-filter="merged" id="pr-filter-merged">Merged</button>
+            <button type="button" class="sm" data-pr-filter="" id="pr-filter-all">All</button>
+          </div>
+        </div>
+        <div class="card-bd" id="pr-list" style="padding:8px"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <h2 id="pr-detail-title">Select a Proposal to Review</h2>
+          <span class="small muted" id="pr-detail-meta"></span>
+        </div>
+        <div class="card-bd" id="pr-detail-body">
+          <div class="muted small">Pick a pull-request proposal on the left to inspect field/edge diffs, human truth locks, passive CI checks, and merge into <code>main</code>.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WIKI & MEDIA -->
+  <section id="view-content" class="view">
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-hd"><h2>Virtual Wiki Pages (<code>kb.wiki</code>)</h2></div>
+        <div class="card-bd" id="wiki-list-box"></div>
+        <div class="card-bd" id="wiki-reader-box" style="border-top:1px solid var(--border);display:none"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <h2>MediaSet Documents (<code>kb.media</code>)</h2>
+          <input type="search" id="media-search-q" placeholder="Search chunks..." style="width:170px" />
+        </div>
+        <div class="card-bd" id="media-list-box"></div>
+        <div class="card-bd" id="media-detail-box" style="border-top:1px solid var(--border);display:none"></div>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -649,6 +696,10 @@ const STATE = {
   chronologyLoaded: false,
   conflictsLoaded: false,
   memoryLoaded: false,
+  proposalsLoaded: false,
+  proposalFilter: "open",
+  currentProposalId: null,
+  contentLoaded: false,
 };
 
 function esc(v) {
@@ -683,6 +734,8 @@ function setTab(name) {
   if (name === "graph" && !STATE.graphLoaded) loadInstanceGraph();
   if (name === "chronology" && !STATE.chronologyLoaded) loadChronology();
   if (name === "entities") loadEntities();
+  if (name === "proposals") loadProposals();
+  if (name === "content" && !STATE.contentLoaded) loadContent();
   if (name === "conflicts" && !STATE.conflictsLoaded) loadConflicts();
   if (name === "memory" && !STATE.memoryLoaded) loadMemory();
 }
@@ -718,6 +771,8 @@ function renderOverview(ov) {
   const c = ov.counts;
   document.getElementById("badge-graph").textContent = c.entities;
   document.getElementById("badge-ent").textContent = c.entities;
+  document.getElementById("badge-prs").textContent = c.open_proposals || 0;
+  document.getElementById("badge-content").textContent = (c.wiki_pages || 0) + (c.media_items || 0);
   document.getElementById("badge-conf").textContent = c.contradictions + c.inconsistencies;
   document.getElementById("badge-views").textContent = c.views;
   document.getElementById("badge-mem").textContent = c.preferences + c.decisions;
@@ -1589,6 +1644,251 @@ document.getElementById("recall-form").addEventListener("submit", async ev => {
   }
 });
 
+async function loadProposals() {
+  const qs = STATE.proposalFilter ? ("?status=" + encodeURIComponent(STATE.proposalFilter)) : "";
+  const data = await api("/api/proposals" + qs);
+  STATE.proposalsLoaded = true;
+  document.getElementById("badge-prs").textContent = (data.counts && data.counts.open) || 0;
+  const listEl = document.getElementById("pr-list");
+  const prs = data.proposals || [];
+  if (!prs.length) {
+    listEl.innerHTML = `<div class="muted small" style="padding:10px">No ${esc(STATE.proposalFilter || "")} proposals yet. Create one via <code>kb.proposals.open(branch, title=...)</code> or <code>ontolite pr open</code>.</div>`;
+    return;
+  }
+  listEl.innerHTML = prs.map(pr => {
+    const active = STATE.currentProposalId === pr.id ? "background:#eff6ff;border-color:#93c5fd;" : "";
+    const pillCls = pr.status === "open" ? "green" : (pr.status === "merged" ? "purple" : "red");
+    return `
+      <div onclick="openProposal('${esc(pr.id)}')" style="cursor:pointer;padding:10px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;${active}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+          <strong>#${pr.number} ${esc(pr.title)}</strong>
+          <span class="pill ${pillCls}">${esc(pr.status)}</span>
+        </div>
+        <div class="small muted" style="margin-top:4px">
+          <span class="mono">${esc(pr.branch_name)}</span> · by ${esc(pr.author)}
+          ${(pr.approvals && pr.approvals.length) ? ` · <span class="pill green">${pr.approvals.length} approved</span>` : ""}
+        </div>
+      </div>
+    `;
+  }).join("");
+  if (!STATE.currentProposalId && prs.length) {
+    openProposal(prs[0].id);
+  }
+}
+
+async function openProposal(pid) {
+  STATE.currentProposalId = pid;
+  const data = await api("/api/proposals/" + encodeURIComponent(pid));
+  const pr = data.proposal;
+  const diff = data.diff || {};
+  const sum = diff.summary || {};
+  document.getElementById("pr-detail-title").textContent = `#${pr.number} ${pr.title}`;
+  document.getElementById("pr-detail-meta").innerHTML = `<span class="pill ${pr.status === "open" ? "green" : (pr.status === "merged" ? "purple" : "red")}">${esc(pr.status)}</span> <span class="mono">${esc(pr.branch_name)} → main</span>`;
+
+  const checksHtml = pr.last_check && pr.last_check.checks ? pr.last_check.checks.map(c => {
+    const cls = c.status === "pass" ? "green" : (c.status === "warn" ? "amber" : "red");
+    return `<span class="pill ${cls}">${esc(c.name)}: ${esc(c.summary)}</span>`;
+  }).join(" ") : `<span class="muted small">No check run yet</span>`;
+
+  const createdHtml = (diff.entities_created || []).map(e => `
+    <div style="border-left:3px solid #16a34a;padding:6px 10px;margin:6px 0;background:#f0fdf4;border-radius:4px">
+      <strong>+ ${esc(e.type)}: ${esc(e.name)}</strong> <span class="small mono muted">${esc(e.id)}</span>
+      <pre class="code" style="margin:4px 0 0">${esc(JSON.stringify(e.props, null, 2))}</pre>
+      ${(e.citations || []).map(c => `<span class="pill blue">cite: ${esc(c.source_id)}</span>`).join(" ")}
+    </div>
+  `).join("");
+
+  const revisedHtml = (diff.entities_revised || []).map(e => `
+    <div style="border-left:3px solid #2563eb;padding:6px 10px;margin:6px 0;background:#eff6ff;border-radius:4px">
+      <strong>~ ${esc(e.type)}: ${esc(e.name)}</strong> <span class="small mono muted">${esc(e.id)}</span>
+      ${(e.changes || []).map(ch => `
+        <div class="small" style="margin-top:4px;font-family:var(--mono)">
+          <span>${esc(ch.field)}:</span>
+          <span style="background:#fee2e2;padding:1px 4px;border-radius:3px">- ${esc(JSON.stringify(ch.before))}</span>
+          <span>→</span>
+          <span style="background:#dcfce7;padding:1px 4px;border-radius:3px">+ ${esc(JSON.stringify(ch.after))}</span>
+          ${ch.pinned_by ? `<span class="pill amber">🔒 pinned by ${esc(ch.pinned_by)}</span>` : ""}
+        </div>
+      `).join("")}
+      ${(e.citations || []).map(c => `<span class="pill blue" style="margin-top:4px">cite: ${esc(c.source_id)}</span>`).join(" ")}
+    </div>
+  `).join("");
+
+  const relsHtml = (diff.relations_created || []).map(r => `
+    <div style="border-left:3px solid #16a34a;padding:5px 10px;margin:4px 0;background:#f0fdf4;border-radius:4px" class="small">
+      <strong>+ (${esc(r.from_name)}) —[${esc(r.type)}]→ (${esc(r.to_name)})</strong>
+      ${(r.citations || []).map(c => `<span class="pill blue">cite: ${esc(c.source_id)}</span>`).join(" ")}
+    </div>
+  `).join("") + (diff.relations_retired || []).map(r => `
+    <div style="border-left:3px solid #dc2626;padding:5px 10px;margin:4px 0;background:#fef2f2;border-radius:4px" class="small">
+      <strong>- (${esc(r.from_name)}) —[${esc(r.type)}]→ (${esc(r.to_name)})</strong>
+      ${r.certified_by ? `<span class="pill amber">🛡️ certified by ${esc(r.certified_by)}</span>` : ""}
+    </div>
+  `).join("");
+
+  const reviewsHtml = (pr.reviews || []).map(r => {
+    const cls = r.verdict === "approve" ? "green" : (r.verdict === "request_changes" ? "red" : "blue");
+    return `<div style="border:1px solid var(--border);border-radius:6px;padding:8px;margin-bottom:6px">
+      <div class="small"><strong>${esc(r.by)}</strong> <span class="pill ${cls}">${esc(r.verdict)}</span> <span class="muted">${esc(r.created_at)}</span></div>
+      ${r.body ? `<div class="small" style="margin-top:4px">${esc(r.body)}</div>` : ""}
+    </div>`;
+  }).join("") || `<div class="muted small">No reviews yet.</div>`;
+
+  const writable = !(STATE.overview && STATE.overview.read_only);
+  const actionsHtml = pr.status === "open" ? `
+    <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--border)">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button type="button" class="sm" onclick="runProposalCheck('${esc(pr.id)}')">Run Checks</button>
+        ${writable ? `
+          <button type="button" class="sm primary" onclick="mergeProposal('${esc(pr.id)}')">Merge Proposal (Respect Locks)</button>
+          <button type="button" class="sm" onclick="closeProposal('${esc(pr.id)}')">Close PR</button>
+        ` : ""}
+      </div>
+      ${writable ? `
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <input id="pr-review-body" type="text" placeholder="Add review comment..." style="flex:1;min-width:180px" />
+          <button type="button" class="sm" onclick="submitProposalReview('${esc(pr.id)}','approve')">Approve</button>
+          <button type="button" class="sm" onclick="submitProposalReview('${esc(pr.id)}','request_changes')">Request Changes</button>
+          <button type="button" class="sm" onclick="submitProposalReview('${esc(pr.id)}','comment')">Comment</button>
+        </div>
+      ` : ""}
+    </div>
+  ` : (pr.merge_checkpoint ? `<div class="small muted" style="margin-top:8px">Merged by <strong>${esc(pr.merged_by)}</strong> at ${esc(pr.merged_at)} · checkpoint <code>${esc(pr.merge_checkpoint)}</code></div>` : "");
+
+  document.getElementById("pr-detail-body").innerHTML = `
+    ${pr.description ? `<p class="small" style="margin-top:0">${esc(pr.description)}</p>` : ""}
+    <div class="chip-row" style="margin-bottom:10px">
+      <span class="pill green">+${sum.entities_created || 0} entities</span>
+      <span class="pill blue">~${sum.entities_revised || 0} revised</span>
+      <span class="pill green">+${sum.relations_created || 0} rels</span>
+      <span class="pill red">-${sum.relations_retired || 0} retired</span>
+      <span class="pill purple">+${sum.media_added || 0} media</span>
+      ${(sum.lock_conflicts || 0) ? `<span class="pill amber">🔒 ${sum.lock_conflicts} lock conflict(s)</span>` : ""}
+    </div>
+    <div style="margin-bottom:10px"><strong>Checks:</strong> <div style="margin-top:4px;display:flex;gap:6px;flex-wrap:wrap">${checksHtml}</div></div>
+    <div><strong>Structured Diff:</strong>${createdHtml}${revisedHtml}${relsHtml || (!createdHtml && !revisedHtml ? '<div class="muted small">No semantic delta.</div>' : '')}</div>
+    <div style="margin-top:12px"><strong>Reviews &amp; Discussion:</strong><div style="margin-top:6px">${reviewsHtml}</div></div>
+    ${actionsHtml}
+  `;
+}
+
+async function runProposalCheck(pid) {
+  try {
+    await api("/api/proposals/" + encodeURIComponent(pid) + "/check", { method: "POST", headers: {"Content-Type":"application/json"}, body: "{}" });
+    toast("Checks completed for " + pid);
+    await openProposal(pid);
+  } catch (err) { toast("Check error: " + err.message); }
+}
+
+async function submitProposalReview(pid, verdict) {
+  try {
+    const body = (document.getElementById("pr-review-body") || {}).value || "";
+    await api("/api/proposals/" + encodeURIComponent(pid) + "/review", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ verdict, body }),
+    });
+    toast("Submitted " + verdict + " on " + pid);
+    await loadProposals();
+    await openProposal(pid);
+  } catch (err) { toast("Review error: " + err.message); }
+}
+
+async function mergeProposal(pid) {
+  try {
+    await api("/api/proposals/" + encodeURIComponent(pid) + "/merge", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ on_conflict: "respect_locks" }),
+    });
+    toast("Merged " + pid + " into main");
+    await refreshAll();
+    await loadProposals();
+    await openProposal(pid);
+  } catch (err) { toast("Merge blocked: " + err.message); }
+}
+
+async function closeProposal(pid) {
+  try {
+    await api("/api/proposals/" + encodeURIComponent(pid) + "/close", {
+      method: "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify({ reason: "Closed from console" }),
+    });
+    toast("Closed " + pid);
+    await loadProposals();
+    await openProposal(pid);
+  } catch (err) { toast("Close error: " + err.message); }
+}
+
+document.querySelectorAll("[data-pr-filter]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    STATE.proposalFilter = btn.dataset.prFilter || "";
+    STATE.currentProposalId = null;
+    loadProposals();
+  });
+});
+
+async function loadContent() {
+  STATE.contentLoaded = true;
+  const [wiki, media] = await Promise.all([api("/api/wiki"), api("/api/media")]);
+  const wEl = document.getElementById("wiki-list-box");
+  const pages = wiki.pages || [];
+  wEl.innerHTML = pages.length
+    ? pages.map(p => `<div style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="openWikiPage('${esc(p.path)}')"><strong>${esc(p.path)}</strong> <span class="small muted">${esc(p.title || "")}</span></div>`).join("")
+    : `<div class="muted small">No virtual wiki pages stored yet.</div>`;
+  renderMediaList(media);
+}
+
+async function openWikiPage(wpath) {
+  const data = await api("/api/wiki/" + encodeURIComponent(wpath));
+  const box = document.getElementById("wiki-reader-box");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong>${esc(data.page.title || data.page.path)}</strong>
+      <span class="small muted">${data.history_count} rev · ${(data.backlinks || []).length} backlink(s)</span>
+    </div>
+    <pre class="code" style="margin-top:8px;white-space:pre-wrap">${esc(data.page.body || "")}</pre>
+  `;
+}
+
+function renderMediaList(data) {
+  const mEl = document.getElementById("media-list-box");
+  const items = data.items || [];
+  const hits = data.hits || [];
+  let html = "";
+  if (hits.length) {
+    html += `<div class="small" style="margin-bottom:8px"><strong>Chunk matches (${hits.length}):</strong></div>` +
+      hits.map(h => `<div class="small" style="padding:5px;border-left:2px solid #2563eb;margin-bottom:4px;cursor:pointer" onclick="openMediaItem('${esc(h.source_id)}')"><code>${esc(h.source_id)}</code>: ${esc((h.text || "").slice(0, 140))}</div>`).join("");
+  }
+  html += items.length
+    ? items.map(m => `<div style="padding:6px 0;border-bottom:1px solid var(--border);cursor:pointer" onclick="openMediaItem('${esc(m.source_id)}')"><strong>${esc(m.source_id)}</strong> <span class="pill">${esc(m.mime_type)}</span> <span class="small muted">${esc(m.title || "")}</span></div>`).join("")
+    : `<div class="muted small">No MediaSet items stored yet.</div>`;
+  mEl.innerHTML = html;
+}
+
+async function openMediaItem(sid) {
+  const data = await api("/api/media/" + encodeURIComponent(sid));
+  const box = document.getElementById("media-detail-box");
+  box.style.display = "block";
+  const cites = data.citations || {};
+  box.innerHTML = `
+    <div><strong>${esc(data.item.source_id)}</strong> <span class="pill">${esc(data.item.mime_type)}</span> <span class="small muted">${data.item.size_bytes} bytes · ${(data.chunks || []).length} chunks</span></div>
+    <div class="small muted" style="margin:6px 0">Cited by ${(cites.entities || []).length} entity(s), ${(cites.relations || []).length} relation(s)</div>
+    ${(data.chunks || []).slice(0, 5).map(c => `<pre class="code" style="margin:4px 0;white-space:pre-wrap">[chunk #${c.ordinal}] ${esc(c.text)}</pre>`).join("")}
+  `;
+}
+
+const mediaSearchEl = document.getElementById("media-search-q");
+if (mediaSearchEl) {
+  mediaSearchEl.addEventListener("input", async () => {
+    const q = mediaSearchEl.value.trim();
+    const data = await api("/api/media" + (q ? ("?q=" + encodeURIComponent(q)) : ""));
+    renderMediaList(data);
+  });
+}
+
 async function refreshAll() {
   const ov = await api("/api/overview");
   renderOverview(ov);
@@ -1596,6 +1896,8 @@ async function refreshAll() {
   if (STATE.chronologyLoaded) await loadChronology();
   if (STATE.conflictsLoaded) await loadConflicts();
   if (STATE.memoryLoaded) await loadMemory();
+  if (STATE.proposalsLoaded) await loadProposals();
+  if (STATE.contentLoaded) await loadContent();
 }
 
 (async function boot() {

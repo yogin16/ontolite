@@ -250,6 +250,12 @@ class ConsoleApp:
         contradictions = kb.contradictions.list()
         inconsistency_count = entity_counts.get("Inconsistency", 0)
         views = sorted(kb.db.allowed_views()) if hasattr(kb.db, "allowed_views") else []
+        open_proposals = len(kb.proposals.list(status="open")) if hasattr(kb, "proposals") else 0
+        total_proposals = len(kb.proposals.list()) if hasattr(kb, "proposals") else 0
+        branches_count = len(kb.branches.list()) if hasattr(kb, "branches") else 0
+        wiki_pages = len(kb.wiki.ls(recursive=True)) if hasattr(kb, "wiki") else 0
+        media_items = len(kb.media.list(limit=500)) if hasattr(kb, "media") else 0
+        pending_actions = len(kb.actions.pending(status="pending")) if hasattr(kb, "actions") else 0
 
         return {
             "title": self.title,
@@ -270,6 +276,12 @@ class ConsoleApp:
                 "decisions": dec_count,
                 "non_duplicates": non_dup_count,
                 "views": len(views),
+                "branches": branches_count,
+                "open_proposals": open_proposals,
+                "total_proposals": total_proposals,
+                "wiki_pages": wiki_pages,
+                "media_items": media_items,
+                "pending_actions": pending_actions,
             },
             "entity_types": entity_types,
             "relation_types": relation_types,
@@ -584,6 +596,157 @@ class ConsoleApp:
         comment = self.kb.comments.add(entity_id, body, by=actor)
         return plain(comment)
 
+    def branches(self) -> dict[str, Any]:
+        """Return registered staging branches on this KB."""
+        return {"branches": [plain(b) for b in self.kb.branches.list(include_missing=True)]}
+
+    def proposals(self, *, status: str | None = None) -> dict[str, Any]:
+        """Return change proposals (PRs) and status counts."""
+        all_prs = self.kb.proposals.list(limit=200)
+        counts = {
+            "open": sum(1 for p in all_prs if p.status == "open"),
+            "merged": sum(1 for p in all_prs if p.status == "merged"),
+            "closed": sum(1 for p in all_prs if p.status == "closed"),
+        }
+        filtered = [p for p in all_prs if status is None or p.status == status]
+        items: list[dict[str, Any]] = []
+        for pr in filtered:
+            d = plain(pr)
+            d["approvals"] = pr.approvals
+            d["changes_requested_by"] = pr.changes_requested_by
+            items.append(d)
+        return {"counts": counts, "proposals": items}
+
+    def proposal_detail(self, proposal_id: str) -> dict[str, Any]:
+        """Return full proposal metadata, reviews, checks, and rich structured diff."""
+        pr = self.kb.proposals.get(proposal_id)
+        if pr is None:
+            raise OntoliteError(f"proposal not found: {proposal_id}", code="not_found")
+        data = plain(pr)
+        data["approvals"] = pr.approvals
+        data["changes_requested_by"] = pr.changes_requested_by
+        return {
+            "proposal": data,
+            "diff": self.kb.proposals.detailed_diff(pr.id),
+        }
+
+    def check_proposal(self, proposal_id: str, *, fail_on_locks: bool = False) -> dict[str, Any]:
+        """Run passive checks on a proposal branch."""
+        report = self.kb.proposals.check(proposal_id, fail_on_locks=fail_on_locks)
+        return plain(report)
+
+    def review_proposal(
+        self,
+        proposal_id: str,
+        *,
+        verdict: str = "comment",
+        body: str = "",
+        by: str | None = None,
+        target_id: str | None = None,
+        field: str | None = None,
+    ) -> dict[str, Any]:
+        """Submit a review verdict or inline comment on an open proposal."""
+        self._require_writable()
+        actor = (by or self.actor).strip() or self.actor
+        rev = self.kb.proposals.review(
+            proposal_id,
+            verdict=verdict,
+            body=body,
+            by=actor,
+            target_id=target_id,
+            field=field,
+        )
+        return plain(rev)
+
+    def merge_proposal(
+        self,
+        proposal_id: str,
+        *,
+        on_conflict: str = "respect_locks",
+        by: str | None = None,
+        actor: str | None = None,
+        require_approvals: int = 0,
+        discard_branch: bool = False,
+    ) -> dict[str, Any]:
+        """Atomically merge an open proposal into `main`."""
+        self._require_writable()
+        who = (by or actor or self.actor).strip() or self.actor
+        res = self.kb.proposals.merge(
+            proposal_id,
+            on_conflict=on_conflict,
+            by=who,
+            require_approvals=require_approvals,
+            discard_branch=discard_branch,
+        )
+        return plain(res)
+
+    def close_proposal(
+        self,
+        proposal_id: str,
+        *,
+        by: str | None = None,
+        reason: str = "",
+        discard_branch: bool = False,
+    ) -> dict[str, Any]:
+        """Close an open proposal without merging."""
+        self._require_writable()
+        who = (by or self.actor).strip() or self.actor
+        pr = self.kb.proposals.close(proposal_id, by=who, reason=reason, discard_branch=discard_branch)
+        return plain(pr)
+
+    def wiki_list(self) -> dict[str, Any]:
+        """List virtual wiki pages in `kb.wiki`."""
+        entries = self.kb.wiki.ls(recursive=True)
+        return {"pages": [plain(e) for e in entries]}
+
+    def wiki_read(self, page_path: str) -> dict[str, Any]:
+        """Read a single `kb.wiki` page with backlinks and history count."""
+        page = self.kb.wiki.read(page_path)
+        if page is None:
+            raise OntoliteError(f"wiki page not found: {page_path}", code="not_found")
+        return {
+            "page": plain(page),
+            "backlinks": [plain(b) for b in self.kb.wiki.backlinks(page.path)],
+            "history_count": len(self.kb.wiki.history(page.path)),
+        }
+
+    def media_list(self, *, q: str | None = None) -> dict[str, Any]:
+        """List or search `kb.media` items."""
+        if q and q.strip():
+            hits = self.kb.media.search(q.strip(), limit=40)
+            return {"query": q.strip(), "hits": [plain(h) for h in hits], "items": [plain(i) for i in self.kb.media.list(limit=100)]}
+        return {"items": [plain(i) for i in self.kb.media.list(limit=100)], "stats": plain(self.kb.media.stats())}
+
+    def media_detail(self, source_id: str) -> dict[str, Any]:
+        """Fetch a `kb.media` item, its chunks, and its citations."""
+        item = self.kb.media.get(source_id)
+        if item is None:
+            raise OntoliteError(f"media item not found: {source_id}", code="not_found")
+        return {
+            "item": plain(item),
+            "chunks": [plain(c) for c in self.kb.media.chunks(source_id)],
+            "citations": plain(self.kb.media.citations(source_id)),
+        }
+
+    def actions_summary(self) -> dict[str, Any]:
+        """Return registered action specs, triggers, and passive outbox jobs."""
+        specs = [plain(s) for s in self.kb.actions.list()]
+        triggers = [plain(t) for t in self.kb.actions.triggers()]
+        pending = [plain(j) for j in self.kb.actions.pending(status="pending")]
+        dead = [plain(j) for j in self.kb.actions.pending(status="dead_letter")]
+        return {
+            "specs": specs,
+            "triggers": triggers,
+            "pending": pending,
+            "dead_letter": dead,
+        }
+
+    def drain_actions(self, *, limit: int = 50, dry_run: bool = False) -> dict[str, Any]:
+        """Run one passive outbox drain pass via `kb.actions.drain()`."""
+        if not dry_run:
+            self._require_writable()
+        return plain(self.kb.actions.drain(limit=limit, dry_run=dry_run, actor=self.actor))
+
     def dispatch(
         self,
         method: str,
@@ -708,13 +871,99 @@ class ConsoleApp:
                     if action == "uncertify":
                         return self._json(HTTPStatus.OK, self.uncertify_relation(rid))
 
+            if method == "GET" and path == "/api/branches":
+                return self._json(HTTPStatus.OK, self.branches())
+
+            if method == "GET" and path == "/api/proposals":
+                return self._json(HTTPStatus.OK, self.proposals(status=qs.get("status")))
+
+            if method == "GET" and path.startswith("/api/proposals/"):
+                pid = unquote(path[len("/api/proposals/") :])
+                if "/" not in pid and pid:
+                    return self._json(HTTPStatus.OK, self.proposal_detail(pid))
+
+            if method == "POST" and path.startswith("/api/proposals/"):
+                rest = path[len("/api/proposals/") :]
+                parts = rest.split("/")
+                if len(parts) == 2:
+                    pid = unquote(parts[0])
+                    action = parts[1]
+                    if action == "check":
+                        return self._json(
+                            HTTPStatus.OK,
+                            self.check_proposal(pid, fail_on_locks=bool(payload.get("fail_on_locks"))),
+                        )
+                    if action == "review":
+                        return self._json(
+                            HTTPStatus.OK,
+                            self.review_proposal(
+                                pid,
+                                verdict=str(payload.get("verdict") or "comment"),
+                                body=str(payload.get("body") or ""),
+                                by=payload.get("by") or payload.get("actor"),
+                                target_id=payload.get("target_id"),
+                                field=payload.get("field"),
+                            ),
+                        )
+                    if action == "merge":
+                        return self._json(
+                            HTTPStatus.OK,
+                            self.merge_proposal(
+                                pid,
+                                on_conflict=str(payload.get("on_conflict") or "respect_locks"),
+                                by=payload.get("by") or payload.get("actor"),
+                                require_approvals=int(payload.get("require_approvals") or 0),
+                                discard_branch=bool(payload.get("discard_branch")),
+                            ),
+                        )
+                    if action == "close":
+                        return self._json(
+                            HTTPStatus.OK,
+                            self.close_proposal(
+                                pid,
+                                by=payload.get("by") or payload.get("actor"),
+                                reason=str(payload.get("reason") or ""),
+                                discard_branch=bool(payload.get("discard_branch")),
+                            ),
+                        )
+
+            if method == "GET" and path == "/api/wiki":
+                return self._json(HTTPStatus.OK, self.wiki_list())
+
+            if method == "GET" and path.startswith("/api/wiki/"):
+                wpath = unquote(path[len("/api/wiki/") :])
+                if wpath:
+                    return self._json(HTTPStatus.OK, self.wiki_read(wpath))
+
+            if method == "GET" and path == "/api/media":
+                return self._json(HTTPStatus.OK, self.media_list(q=qs.get("q")))
+
+            if method == "GET" and path.startswith("/api/media/"):
+                sid = unquote(path[len("/api/media/") :])
+                if sid:
+                    return self._json(HTTPStatus.OK, self.media_detail(sid))
+
+            if method == "GET" and path == "/api/actions":
+                return self._json(HTTPStatus.OK, self.actions_summary())
+
+            if method == "POST" and path == "/api/actions/drain":
+                return self._json(
+                    HTTPStatus.OK,
+                    self.drain_actions(
+                        limit=int(payload.get("limit") or 50),
+                        dry_run=bool(payload.get("dry_run")),
+                    ),
+                )
+
             return self._json(HTTPStatus.NOT_FOUND, {"code": "not_found", "message": f"unknown route: {method} {path}"})
         except OntoliteError as exc:
             status = HTTPStatus.BAD_REQUEST
-            if exc.code == "not_found":
+            if exc.code in {"not_found", "proposal_not_found", "branch_not_found"}:
                 status = HTTPStatus.NOT_FOUND
             elif exc.code in {"read_only", "sql_forbidden"}:
                 status = HTTPStatus.FORBIDDEN
+            elif exc.code in {"branch_conflict", "proposal_exists", "proposal_not_open", "changes_requested", "approvals_required", "checks_failed"}:
+                status = HTTPStatus.CONFLICT
             return self._json(status, {"code": exc.code, "message": str(exc)})
         except ValueError as exc:
             return self._json(HTTPStatus.BAD_REQUEST, {"code": "invalid_request", "message": str(exc)})

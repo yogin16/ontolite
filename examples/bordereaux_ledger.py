@@ -1,6 +1,6 @@
 """End-to-end Finance Ops Monthly Bordereaux LedgerService built on `ontolite`.
 
-Follows `docs/MODELING_GUIDELINES.md`:
+Follows `docs/guides/modeling-schema.md`:
 - Normalized entities & explicit cardinalities:
   - `PolicyReturn -[:UNDERWRITTEN_UNDER (N:1)]-> Binder` (no denormalized `binder` string on `PolicyReturn`)
   - `PolicyReturn -[:COVERS (N:1)]-> Insured`
@@ -384,7 +384,7 @@ class BordereauxLedgerService:
         idempotency_key: str | None = None,
     ):
         """Governed `@service.write` controller override (atomic + audited + idempotent)."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "post_finance_adjustment",
             self.kb,
             policy_ref=policy_ref,

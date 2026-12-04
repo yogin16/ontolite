@@ -425,4 +425,72 @@ def export_graph_html(
     return str(out_path)
 
 
-__all__ = ["extract_graph", "render_graph_html", "export_graph_html"]
+def _safe_id(raw: str, idx: int) -> str:
+    clean = "".join(ch if ch.isalnum() else "_" for ch in str(raw))
+    return f"n{idx}_{clean[:24]}"
+
+
+def render_mermaid(
+    source: Any,
+    *,
+    direction: str = "LR",
+    center_id: str | None = None,
+    depth: int = 1,
+    type_name: str | None = None,
+    limit: int = 60,
+) -> str:
+    """Render an OntoLite `KB`, `Neighborhood`, `Retrieval`, or `Subgraph` as a Mermaid flowchart."""
+    graph = extract_graph(source, center_id=center_id, depth=depth, type_name=type_name, limit=limit)
+    dir_clean = direction if direction in {"LR", "RL", "TB", "TD", "BT"} else "LR"
+    lines = [f"flowchart {dir_clean}"]
+    id_map: dict[str, str] = {}
+    for idx, node in enumerate(graph["nodes"]):
+        nid = _safe_id(node["id"], idx)
+        id_map[node["id"]] = nid
+        label = (f"{node['key']}: " if node.get("key") else "") + node["name"]
+        label = label.replace('"', "'")
+        badge = " [verified]" if node.get("verified") else ""
+        lines.append(f'    {nid}["{node["type"]}: {label}{badge}"]')
+    for edge in graph["edges"]:
+        src = id_map.get(edge["from"])
+        dst = id_map.get(edge["to"])
+        if not src or not dst:
+            continue
+        elabel = edge["type"] + (" ✓" if edge.get("certified_by") else "")
+        lines.append(f"    {src} -->|{elabel}| {dst}")
+    return "\n".join(lines) + "\n"
+
+
+def render_dot(
+    source: Any,
+    *,
+    center_id: str | None = None,
+    depth: int = 1,
+    type_name: str | None = None,
+    limit: int = 60,
+) -> str:
+    """Render an OntoLite `KB`, `Neighborhood`, `Retrieval`, or `Subgraph` as Graphviz DOT."""
+    graph = extract_graph(source, center_id=center_id, depth=depth, type_name=type_name, limit=limit)
+    colors = graph.get("type_colors") or {}
+    lines = ['digraph OntoLite {', '    rankdir="LR";', '    node [shape=box, style="rounded,filled", fillcolor="#ffffff"];']
+    id_map: dict[str, str] = {}
+    for idx, node in enumerate(graph["nodes"]):
+        nid = _safe_id(node["id"], idx)
+        id_map[node["id"]] = nid
+        col = colors.get(node["type"], "#2563eb")
+        label = (f"{node['key']}: " if node.get("key") else "") + node["name"]
+        label = label.replace("\\", "\\\\").replace('"', '\\"')
+        lines.append(f'    {nid} [label="{node["type"]}\\n{label}", color="{col}"];')
+    for edge in graph["edges"]:
+        src = id_map.get(edge["from"])
+        dst = id_map.get(edge["to"])
+        if not src or not dst:
+            continue
+        elabel = (edge["type"] + (" ✓" if edge.get("certified_by") else "")).replace('"', '\\"')
+        style = ', color="#2563eb", penwidth=1.8' if edge.get("certified_by") else ""
+        lines.append(f'    {src} -> {dst} [label="{elabel}"{style}];')
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+__all__ = ["extract_graph", "render_graph_html", "export_graph_html", "render_mermaid", "render_dot"]

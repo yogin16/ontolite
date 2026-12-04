@@ -29,9 +29,22 @@ EVENT_NAMES: tuple[str, ...] = (
     "conflict.certified_lock",
     "schema.patched",
     "checkpoint.created",
-    "op.before",
-    "op.after",
-    "op.error",
+    "branch.created",
+    "branch.deleted",
+    "proposal.opened",
+    "proposal.reviewed",
+    "proposal.checked",
+    "proposal.merged",
+    "proposal.closed",
+    "media.stored",
+    "media.attached",
+    "media.deleted",
+    "action.before",
+    "action.after",
+    "action.error",
+    "action.triggered",
+    "action.enqueued",
+    "action.drained",
     "maintenance.before_run",
     "maintenance.after_run",
     "maintenance.task.before",
@@ -42,7 +55,7 @@ EVENT_NAMES: tuple[str, ...] = (
 
 @dataclass(frozen=True)
 class Event:
-    """Structured lifecycle event emitted by `KB`, `Ops`, or `Maintenance`."""
+    """Structured lifecycle event emitted by `KB`, `Actions`, or `Maintenance`."""
 
     name: str
     namespace: str

@@ -17,6 +17,7 @@ from typing import Annotated, Any, get_args, get_origin
 from ._primitives import resolve_cardinality
 from ._typing import get_hints, is_optional, own_annotations, unwrap_hint
 from .models import (
+    MediaRef,
     Proposal,
     SchemaPatchProposal,
     ValidationError,
@@ -534,6 +535,10 @@ def _check_value(expected: str, value: Any) -> bool:
         return isinstance(value, bool)
     if expected == "list":
         return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "media_ref":
+        return isinstance(value, MediaRef) or (isinstance(value, dict) and bool(value.get("source_id")))
     return True
 
 
@@ -755,12 +760,16 @@ _ONTOLITE_TO_JSON_TYPE = {
     "number": {"type": "number"},
     "boolean": {"type": "boolean"},
     "list": {"type": "array"},
+    "object": {"type": "object"},
+    "media_ref": {"type": "object", "x-ontolite-type": "media_ref"},
 }
 
 
 def _json_prop_to_ontolite(prop_schema: Any) -> str:
     if not isinstance(prop_schema, dict):
         return "string"
+    if prop_schema.get("x-ontolite-type") == "media_ref":
+        return "media_ref"
     raw_type = prop_schema.get("type")
     if isinstance(raw_type, list):
         non_null = [t for t in raw_type if t != "null"]
@@ -776,6 +785,7 @@ def _json_prop_to_ontolite(prop_schema: Any) -> str:
         "number": "float",
         "boolean": "boolean",
         "array": "list",
+        "object": "object",
     }
     return mapping.get(str(raw_type or "string"), "string")
 
@@ -1453,7 +1463,13 @@ def _scalar_kind(hint: Any) -> str | None:
             if all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in args):
                 return "float"
         return "string"
+    if origin is dict:
+        return "object"
     if isinstance(hint, type):
+        if hint is MediaRef:
+            return "media_ref"
+        if hint is dict:
+            return "object"
         if hint is str:
             return "string"
         if hint is bool:
@@ -1731,14 +1747,14 @@ def read_entity_object(obj: Any) -> dict[str, Any]:
             if items and rel_type is not None:
                 links.append((rel_type, items))
         else:
-            props[field_name] = value
+            props[field_name] = value.to_dict() if isinstance(value, MediaRef) else value
     for key, value in raw_values.items():
         if key in seen or str(key).startswith("_") or isinstance(value, (_Prop, _Link)):
             continue
         if key in _NODE_FIELDS:
             node.setdefault(key, value)
         else:
-            props.setdefault(key, value)
+            props.setdefault(key, value.to_dict() if isinstance(value, MediaRef) else value)
     name = node.get("name")
     if not name:
         for field_name in identity:

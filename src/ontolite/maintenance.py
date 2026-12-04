@@ -212,6 +212,7 @@ class MaintenanceReport:
     skipped: list[str] = field(default_factory=list)
     errors: dict[str, str] = field(default_factory=dict)
     outcomes: dict[str, TaskOutcome] = field(default_factory=dict)
+    drain_report: Any = None
 
     @property
     def ok(self) -> bool:

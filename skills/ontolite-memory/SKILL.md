@@ -9,12 +9,12 @@ Use the connected `ontolite` MCP server as durable, queryable memory across sess
 
 ## Session Start — Read Before Acting
 
-1. Before architectural changes, cross-module refactors, or unfamiliar debugging, call **`brief(topic="<area>")`** to load:
+1. Before architectural changes, cross-module refactors, or unfamiliar debugging, call **`brief(topic="<area>", detail="compact")`** first for a token-efficient overview (or `detail="summary"` / `detail="full"` when you need ontology grounding and review comments):
    - relevant entities & relations,
    - active user/repo **preferences**,
    - prior **decisions** and rationale,
    - open **contradictions**.
-2. For targeted factual questions or historical checks ("what changed since last week?", "why was X deprecated?"), call **`recall(question=..., as_of=...)`** or **`diff(since=...)`**.
+2. For targeted factual questions or historical checks ("what changed since last week?", "why was X deprecated?"), call **`recall(question=..., detail="summary", ontology_grounding=True, as_of=...)`** (use `detail="compact"` to scan cheaply or `detail="full"` to pull review comments and schema definitions) or **`diff(since=...)`**.
 3. Before writing SQL, call **`schema_inspect()`** to see declared entity/relation types and typed views (`v_*`), then run read-only **`sql_query(...)`**.
 
 ## During Work — Write Durable Signal Only

@@ -471,7 +471,31 @@ def readiness(kb) -> Readiness:
                 (ns,),
             )["n"],
         }
-        lint: list[Lint] = []
+        pending_actions = 0
+        dead_letter_actions = 0
+        dead_letter_lints: list[Lint] = []
+        for row in kb.db.fetchall(
+            "SELECT key, value FROM ol_meta WHERE namespace = ? AND key LIKE 'action:queue:%'",
+            (ns,),
+        ):
+            payload = loads(row["value"], None)
+            if not isinstance(payload, dict):
+                continue
+            status = str(payload.get("status") or "pending")
+            if status == "dead_letter":
+                dead_letter_actions += 1
+                dead_letter_lints.append(
+                    Lint(
+                        "dead_letter_action",
+                        str(payload.get("id") or row["key"]),
+                        f"action {payload.get('action')!r} dead-lettered: {payload.get('last_error') or 'max retries exceeded'}",
+                    )
+                )
+            elif status == "pending":
+                pending_actions += 1
+        counts["pending_actions"] = pending_actions
+        counts["dead_letter_actions"] = dead_letter_actions
+        lint: list[Lint] = list(dead_letter_lints)
         entities = kb.db.fetchall(
             """
             SELECT id, type FROM ol_entity

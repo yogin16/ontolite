@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .models import AnswerReport, Entity, Retrieval, Subgraph
@@ -54,6 +55,7 @@ def retrieve(
     seeds: Any = None,
     traversal: Any = None,
     reranker: Any = None,
+    ontology_grounding: bool = False,
 ) -> Retrieval:
     """Execute the 4-stage retrieval pipeline (plan -> seed -> traverse -> rerank) and pack context."""
     query = text or ""
@@ -153,12 +155,14 @@ def retrieve(
     passages = _passages(kb, passage_query, [entity.id for entity in subgraph.entities], min_conf)
     passages, rerank_trace = reranker_obj.rerank(query, passages, subgraph, kb, eff_options)
 
+    grounding_lines = _ontology_grounding_lines(kb, subgraph) if ontology_grounding else []
     context = _context(
         passages,
         subgraph,
         via,
         budget_tokens=int(budget_tokens or 1500),
         sql_rows=plan.sql_rows,
+        grounding_lines=grounding_lines,
     )
 
     tiers = {
@@ -260,6 +264,61 @@ def _entity_summary_snippet(entity: Entity) -> str | None:
     return None
 
 
+def _ontology_grounding_lines(kb, subgraph: Subgraph) -> list[str]:
+    """Build deterministic zero-LLM catalog definitions for entity/relation types present in `subgraph`."""
+    ent_types = sorted({e.type for e in subgraph.entities})
+    rel_types = sorted({r.type for r in subgraph.relations})
+    lines: list[str] = []
+    if ent_types:
+        placeholders = ",".join("?" for _ in ent_types)
+        rows = kb.db.fetchall(
+            f"""
+            SELECT name, description, definitions, synonyms, props
+            FROM ol_entity_type
+            WHERE namespace = ? AND name IN ({placeholders})
+            ORDER BY name
+            """,
+            [kb.namespace, *ent_types],
+        )
+        for row in rows:
+            desc = (row["description"] or "").strip()
+            defs = [d for d in json.loads(row["definitions"] or "[]") if isinstance(d, str) and d.strip()]
+            syns = [s for s in json.loads(row["synonyms"] or "[]") if isinstance(s, str) and s.strip()]
+            prop_keys = sorted((json.loads(row["props"] or "{}") or {}).keys())
+            parts: list[str] = []
+            if desc:
+                parts.append(desc)
+            if defs:
+                parts.append("; ".join(defs[:2]))
+            if syns:
+                parts.append(f"aliases: {', '.join(syns[:4])}")
+            if prop_keys:
+                parts.append(f"fields: {', '.join(prop_keys[:8])}")
+            if parts:
+                lines.append(f"- Entity `{row['name']}`: {' | '.join(parts)}")
+    if rel_types:
+        placeholders = ",".join("?" for _ in rel_types)
+        rows = kb.db.fetchall(
+            f"""
+            SELECT type, description, from_types, to_types, from_max, to_max
+            FROM ol_relation_type
+            WHERE namespace = ? AND type IN ({placeholders})
+            ORDER BY type
+            """,
+            [kb.namespace, *rel_types],
+        )
+        for row in rows:
+            desc = (row["description"] or "").strip()
+            ft = json.loads(row["from_types"] or "[]")
+            tt = json.loads(row["to_types"] or "[]")
+            sig = f"{'|'.join(ft) or '*'} -> {'|'.join(tt) or '*'}"
+            card = f" [{row['from_max'] or 'N'}:{row['to_max'] or 'N'}]" if (row["from_max"] or row["to_max"]) else ""
+            if desc or ft or tt:
+                suffix = f": {desc}" if desc else ""
+                lines.append(f"- Relation `{row['type']}` ({sig}{card}){suffix}")
+    return lines
+
+
 def _context(
     passages: list[str],
     subgraph: Subgraph,
@@ -267,6 +326,7 @@ def _context(
     budget_tokens: int,
     *,
     sql_rows: list[dict[str, Any]] | None = None,
+    grounding_lines: list[str] | None = None,
 ) -> str:
     def tokens(line: str) -> int:
         return max(1, len(line) // 4)
@@ -357,6 +417,16 @@ def _context(
             break
         lines.append(line)
         used += cost
+
+    if grounding_lines:
+        lines.append("")
+        lines.append("## Ontology grounding")
+        for gline in grounding_lines:
+            cost = tokens(gline)
+            if used + cost > budget_tokens + 200:
+                break
+            lines.append(gline)
+            used += cost
 
     return "\n".join(lines)
 

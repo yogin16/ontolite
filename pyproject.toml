@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ontolite"
-version = "0.2.0"
+version = "0.3.0"
 description = "A versioned knowledge base in one SQLite file. Pure Python, no required dependencies."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -38,7 +38,7 @@ dev = ["pytest>=8.0", "ruff>=0.5"]
 Homepage = "https://github.com/yogin16/ontolite"
 Repository = "https://github.com/yogin16/ontolite"
 Issues = "https://github.com/yogin16/ontolite/issues"
-Documentation = "https://github.com/yogin16/ontolite/blob/main/docs/DEVELOPER_GUIDE.md"
+Documentation = "https://github.com/yogin16/ontolite/blob/main/docs/README.md"
 Changelog = "https://github.com/yogin16/ontolite/blob/main/CHANGELOG.md"
 
 [project.scripts]

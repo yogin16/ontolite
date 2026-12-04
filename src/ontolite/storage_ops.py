@@ -3,7 +3,7 @@
 Isolates dialect-specific SQL (SQLite `json_extract`, `json_each`, FTS5, revision
 tables, and partial indexes) behind focused domain operation interfaces so future
 storage backends (e.g. Postgres, DuckDB) can plug in without modifying `KB`,
-`Service`, `Ops`, `ObjectSet`, or stage pipelines.
+`Service`, `Actions`, `ObjectSet`, or stage pipelines.
 """
 
 from __future__ import annotations

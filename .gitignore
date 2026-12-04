@@ -30,6 +30,7 @@ htmlcov/
 *.sqlite3
 *.sqlite-wal
 *.sqlite-shm
+examples/ledger_hub/.demo_workspace/
 
 # OS / editor noise
 .DS_Store

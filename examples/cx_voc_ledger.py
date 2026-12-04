@@ -454,7 +454,7 @@ class CxVocLedgerService:
         idempotency_key: str | None = None,
     ) -> Entity:
         """Governed `@service.write`: mint/confirm a `VocTrend`, link signals & product area, and pin triage."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "confirm_trend",
             self.kb,
             title=title,
@@ -555,7 +555,7 @@ class CxVocLedgerService:
         idempotency_key: str | None = None,
     ) -> Entity:
         """Governed `@service.write`: open a time-bounded `CustomerMoment` and optionally pin account health."""
-        return self.service.ops.call(
+        return self.service.actions.call(
             "open_customer_moment",
             self.kb,
             account_key=account_key,

@@ -50,7 +50,7 @@ from ontolite import (
 
 
 # ---------------------------------------------------------------------------
-# 1. Domain Ontology (Normalized per docs/MODELING_GUIDELINES.md)
+# 1. Domain Ontology (Normalized per docs/guides/modeling-schema.md)
 # ---------------------------------------------------------------------------
 
 PARTNER_LADDER = source_priority("partner_review", "senior_associate", "forensic_audit", "agent_extractor")
